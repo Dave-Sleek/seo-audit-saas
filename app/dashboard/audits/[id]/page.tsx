@@ -19,7 +19,14 @@ export default async function AuditReportPage({
 
   const { id } = await params;
 
-  const canExport = await isPaidSubscriber(user.id);
+  const isAdmin = user.role?.toLowerCase() === "admin";
+  const canExport = isAdmin || (await isPaidSubscriber(user.id));
 
-  return <AuditReportClient auditId={id} canExport={canExport} />;
+  return (
+    <AuditReportClient
+      auditId={id}
+      canExport={canExport}
+      isAdmin={isAdmin}
+    />
+  );
 }
