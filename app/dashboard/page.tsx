@@ -11,15 +11,14 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  
-
+  const isAdmin = user.role?.toLowerCase() === "admin";
   const usage = await getUsageSummary(user.id);
 
   const hasSubscription = Boolean(usage.subscription && usage.plan);
   const auditsUsed = usage.usage?.auditsUsed ?? 0;
   const auditLimit = usage.limits.audits;
   const auditsRemaining = Math.max(0, auditLimit - auditsUsed);
-  const canRunAudit = hasSubscription && auditsRemaining > 0;
+  const canRunAudit = isAdmin || (hasSubscription && auditsRemaining > 0);
 
   return (
     <DashboardClient
@@ -27,9 +26,10 @@ export default async function DashboardPage() {
         id: user.id,
         name: user.name ?? null,
         email: user.email,
-         twoFactorEnabledAt: user.twoFactorEnabledAt
+        role: user.role ?? null,
+        twoFactorEnabledAt: user.twoFactorEnabledAt
           ? user.twoFactorEnabledAt.toISOString()
-          : null
+          : null,
       }}
       subscription={{
         hasSubscription,
@@ -37,7 +37,7 @@ export default async function DashboardPage() {
         auditsUsed,
         auditLimit,
         auditsRemaining,
-        planName: usage.plan?.name ?? null,
+        planName: isAdmin ? "Admin" : (usage.plan?.name ?? null),
       }}
     />
   );

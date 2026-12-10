@@ -1,11 +1,11 @@
 // app/api/projects/[id]/route.ts
 
 import { NextResponse } from "next/server";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import { getCurrentUser } from "@/app/lib/auth";
 import { db } from "@/app/db";
-import { audits, projects } from "@/app/db/schema";
+import { projects } from "@/app/db/schema";
 
 export async function DELETE(
   _request: Request,
@@ -21,17 +21,20 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
+  const isAdmin = user.role?.toLowerCase() === "admin";
 
-  /* ---------- Verify ownership before deleting ---------- */
+  /* ---------- Verify ownership (or admin role) before deleting ---------- */
 
   const [project] = await db
     .select({ id: projects.id })
     .from(projects)
     .where(
-      and(
-        eq(projects.id, id),
-        eq(projects.userId, user.id)
-      )
+      isAdmin
+        ? eq(projects.id, id)
+        : and(
+            eq(projects.id, id),
+            eq(projects.userId, user.id)
+          )
     )
     .limit(1);
 
@@ -43,7 +46,6 @@ export async function DELETE(
   }
 
   /* ---------- Delete ----------
-   *
    * Cascades to audits, audit_pages, audit_issues, and
    * audit_links via the FK onDelete rules. Postgres handles
    * the entire subtree in one statement.

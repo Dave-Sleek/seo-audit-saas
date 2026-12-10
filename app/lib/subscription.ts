@@ -16,6 +16,7 @@ import {
   plans,
   subscriptionUsage,
   subscriptions,
+  users,
 } from "@/app/db/schema";
 
 /* =========================================================
@@ -33,11 +34,37 @@ export const ACTIVE_SUBSCRIPTION_STATUSES = [
   "non_renewing",
 ] as const;
 
+const PERPETUAL_FREE_END_DATE = new Date("2099-12-31T23:59:59.000Z");
+
 /* =========================================================
    INTERNAL HELPERS
 ========================================================= */
 
+async function isAdminUser(userId: string): Promise<boolean> {
+  const [user] = await db
+    .select({ role: users.role })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+
+  return user?.role === "admin";
+}
+
+function isFreePlanRecord(plan: {
+  price?: number | string | null;
+  slug?: string | null;
+}): boolean {
+  return (
+    Number(plan.price ?? 0) === 0 ||
+    (typeof plan.slug === "string" && plan.slug.toLowerCase() === "free")
+  );
+}
+
 async function getActiveSubscriptionWithPlan(userId: string) {
+  if (await isAdminUser(userId)) {
+    return null;
+  }
+
   const now = new Date();
 
   await db
@@ -72,7 +99,7 @@ async function getActiveSubscriptionWithPlan(userId: string) {
         gt(subscriptions.endsAt, now)
       )
     )
-    .orderBy(sql`${subscriptions.endsAt} DESC`)
+    .orderBy(desc(plans.price), desc(subscriptions.endsAt))
     .limit(1);
 
   return result[0] ?? null;
@@ -219,7 +246,9 @@ export async function getPlanById(planId: string) {
 }
 
 export async function getActiveSubscription(userId: string) {
-  await maybeExtendFreeSubscription(userId);
+  if (await isAdminUser(userId)) {
+    return null;
+  }
 
   const now = new Date();
 
@@ -242,7 +271,7 @@ export async function getActiveSubscription(userId: string) {
         gt(subscriptions.endsAt, now)
       )
     )
-    .orderBy(desc(subscriptions.endsAt))
+    .orderBy(desc(plans.price), desc(subscriptions.endsAt))
     .limit(1);
 
   return subscription ?? null;
@@ -261,6 +290,10 @@ export async function getCurrentPlan(userId: string) {
 export async function hasActiveSubscription(
   userId: string
 ): Promise<boolean> {
+  if (await isAdminUser(userId)) {
+    return true;
+  }
+
   const activeSubscription = await getActiveSubscription(userId);
   return Boolean(activeSubscription);
 }
@@ -272,6 +305,10 @@ export async function hasActiveSubscription(
 export async function expireUserSubscriptions(
   userId: string
 ): Promise<void> {
+  if (await isAdminUser(userId)) {
+    return;
+  }
+
   const now = new Date();
 
   await db
@@ -354,6 +391,10 @@ export async function getFreePlan() {
 export async function grantFreeSubscription(
   userId: string
 ): Promise<void> {
+  if (await isAdminUser(userId)) {
+    return;
+  }
+
   const freePlan = await getFreePlan();
 
   if (!freePlan) {
@@ -387,10 +428,7 @@ export async function grantFreeSubscription(
     }
 
     const startsAt = now;
-    const endsAt = calculateEndDate(
-      startsAt,
-      freePlan.interval
-    );
+    const endsAt = PERPETUAL_FREE_END_DATE;
 
     const [newSub] = await tx
       .insert(subscriptions)
@@ -421,81 +459,6 @@ export async function grantFreeSubscription(
       planId: freePlan.id,
       endsAt: endsAt.toISOString(),
     });
-  });
-}
-
-async function maybeExtendFreeSubscription(
-  userId: string
-): Promise<void> {
-  const now = new Date();
-
-  const [row] = await db
-    .select({
-      subscription: subscriptions,
-      plan: plans,
-    })
-    .from(subscriptions)
-    .innerJoin(plans, eq(subscriptions.planId, plans.id))
-    .where(
-      and(
-        eq(subscriptions.userId, userId),
-        inArray(
-          subscriptions.status,
-          ACTIVE_SUBSCRIPTION_STATUSES
-        ),
-        eq(plans.price, 0)
-      )
-    )
-    .orderBy(desc(subscriptions.endsAt))
-    .limit(1);
-
-  if (!row) return;
-
-  const { subscription, plan } = row;
-
-  if (subscription.endsAt > now) return;
-
-  const periodStart = subscription.endsAt;
-  const periodEnd = calculateEndDate(
-    periodStart,
-    plan.interval
-  );
-
-  await db.transaction(async (tx) => {
-    const [locked] = await tx
-      .select()
-      .from(subscriptions)
-      .where(eq(subscriptions.id, subscription.id))
-      .for("update");
-
-    if (!locked) return;
-
-    if (locked.endsAt > now) return;
-
-    await tx
-      .update(subscriptions)
-      .set({
-        status: "active",
-        endsAt: periodEnd,
-        cancelledAt: null,
-        updatedAt: now,
-      })
-      .where(eq(subscriptions.id, subscription.id));
-
-    await createUsagePeriod(
-      tx,
-      subscription.id,
-      userId,
-      periodStart,
-      periodEnd
-    );
-  });
-
-  console.log("[subscription] extended Free plan", {
-    userId,
-    subscriptionId: subscription.id,
-    newPeriodStart: periodStart.toISOString(),
-    newPeriodEnd: periodEnd.toISOString(),
   });
 }
 
@@ -555,6 +518,10 @@ export async function activateSubscription({
   paymentId: string;
   userId: string;
 }) {
+  if (await isAdminUser(userId)) {
+    throw new Error("ADMIN_SUBSCRIPTION_NOT_ALLOWED");
+  }
+
   return await db.transaction(async (tx) => {
     /* ---------- 1. Lock payment row ---------- */
 
@@ -651,13 +618,6 @@ export async function activateSubscription({
 
     /* ---------- 8. Find existing active subscription ---------- */
 
-    /*
-     * Fetch as an array first, then destructure into an
-     * explicitly-typed `let`. This lets us reassign it to
-     * `undefined` below (after expiring a Free plan) without
-     * TypeScript complaining that `undefined` isn't
-     * assignable to the subscription type.
-     */
     const existingActiveSubscriptions = await tx
       .select()
       .from(subscriptions)
@@ -686,7 +646,7 @@ export async function activateSubscription({
         .where(eq(plans.id, existingActiveSubscription.planId))
         .limit(1);
 
-      if (existingPlan && Number(existingPlan.price) === 0) {
+      if (existingPlan && isFreePlanRecord(existingPlan)) {
         const expiredSubscriptionId = existingActiveSubscription.id;
 
         await tx
@@ -861,6 +821,10 @@ export async function extendSubscriptionFromRenewal({
       );
     }
 
+    if (await isAdminUser(subscription.userId)) {
+      return;
+    }
+
     /* ---------- 2. Idempotency check by renewal reference ---------- */
 
     const [existingRenewal] = await tx
@@ -992,6 +956,10 @@ export async function extendSubscriptionFromRenewal({
 ========================================================= */
 
 export async function cancelSubscription(userId: string) {
+  if (await isAdminUser(userId)) {
+    return null;
+  }
+
   const [subscription] = await db
     .select()
     .from(subscriptions)
@@ -1035,6 +1003,10 @@ export async function cancelSubscription(userId: string) {
 export async function isPaidSubscriber(
   userId: string
 ): Promise<boolean> {
+  if (await isAdminUser(userId)) {
+    return false;
+  }
+
   const plan = await getCurrentPlan(userId);
 
   if (!plan) return false;

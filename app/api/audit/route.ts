@@ -3,12 +3,11 @@ import {
   NextResponse,
 } from "next/server";
 
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 import { db } from "@/app/db";
 
 import {
-  projects,
   audits,
   auditPages,
   auditIssues,
@@ -148,7 +147,7 @@ function normalizeWebsiteUrl(input: string): string {
    PLAN PAGE LIMIT
 ========================================================= */
 
-function getSafePageLimit(value: unknown): number {
+function getSafePageLimit(value: unknown, isAdmin = false): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new Error("Invalid page limit configured for this plan.");
   }
@@ -159,6 +158,10 @@ function getSafePageLimit(value: unknown): number {
 
   if (value < MIN_PAGES_PER_AUDIT) {
     throw new Error("Invalid page limit configured for this plan.");
+  }
+
+  if (isAdmin) {
+    return Math.min(value, MAX_SAFE_PAGES_PER_AUDIT);
   }
 
   if (value > MAX_SAFE_PAGES_PER_AUDIT) {
@@ -301,15 +304,18 @@ export async function POST(request: NextRequest) {
     }
 
     currentUserId = user.id;
+    const isAdmin = user.role?.toLowerCase() === "admin";
 
     /* -----------------------------------------------------
        AUDIT FEATURE PRE-CHECK (cheap early exit)
     ----------------------------------------------------- */
 
-    const auditAccess = await canRunAudit(user.id);
+    if (!isAdmin) {
+      const auditAccess = await canRunAudit(user.id);
 
-    if (!auditAccess.allowed) {
-      return featureAccessResponse(auditAccess);
+      if (!auditAccess.allowed) {
+        return featureAccessResponse(auditAccess);
+      }
     }
 
     /* -----------------------------------------------------
@@ -486,7 +492,7 @@ export async function POST(request: NextRequest) {
     let maxPages: number;
 
     try {
-      maxPages = getSafePageLimit(reservedPlan.pagesPerAudit);
+      maxPages = getSafePageLimit(reservedPlan.pagesPerAudit, isAdmin);
     } catch {
       await refundAuditReservation(user.id, {
         projectCreated: reservation.projectCreated,

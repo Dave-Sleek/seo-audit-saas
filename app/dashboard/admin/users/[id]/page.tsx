@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray } from "drizzle-orm";
 
 import { db } from "@/app/db";
 import {
@@ -29,6 +29,17 @@ function formatDate(date: Date | null | undefined) {
   });
 }
 
+function isOngoingFreePlan(
+  planName: string | null | undefined,
+  planPrice: number | string | null | undefined,
+  endsAt: Date | null | undefined
+): boolean {
+  const isFree =
+    planName?.toLowerCase() === "free" || Number(planPrice ?? 0) === 0;
+  const farFuture = endsAt ? new Date(endsAt).getUTCFullYear() >= 2090 : false;
+  return isFree || farFuture;
+}
+
 /* =========================================================
    PAGE
 ========================================================= */
@@ -52,18 +63,53 @@ export default async function AdminUserDetailPage({
     notFound();
   }
 
-  /* ---------- Subscription ---------- */
+  /* ---------- Subscription (active paid -> active free -> latest overall) ---------- */
 
-  const [subscription] = await db
+  const now = new Date();
+
+  const activeSubs = await db
     .select({
       subscription: subscriptions,
       planName: plans.name,
+      planPrice: plans.price,
     })
     .from(subscriptions)
     .leftJoin(plans, eq(subscriptions.planId, plans.id))
-    .where(eq(subscriptions.userId, id))
-    .orderBy(desc(subscriptions.startsAt))
+    .where(
+      and(
+        eq(subscriptions.userId, id),
+        inArray(subscriptions.status, ["active", "non_renewing"]),
+        gt(subscriptions.endsAt, now)
+      )
+    )
+    .orderBy(desc(plans.price), desc(subscriptions.endsAt))
     .limit(1);
+
+  let subscription = activeSubs[0] ?? null;
+
+  if (!subscription) {
+    const [latestSub] = await db
+      .select({
+        subscription: subscriptions,
+        planName: plans.name,
+        planPrice: plans.price,
+      })
+      .from(subscriptions)
+      .leftJoin(plans, eq(subscriptions.planId, plans.id))
+      .where(eq(subscriptions.userId, id))
+      .orderBy(desc(subscriptions.endsAt), desc(subscriptions.startsAt))
+      .limit(1);
+
+    subscription = latestSub ?? null;
+  }
+
+  const isFreeOngoing = subscription
+    ? isOngoingFreePlan(
+        subscription.planName,
+        subscription.planPrice,
+        subscription.subscription.endsAt
+      )
+    : false;
 
   /* ---------- Counts (parallel) ---------- */
 
@@ -180,7 +226,7 @@ export default async function AdminUserDetailPage({
         >
           <h2 className="section-title">Subscription</h2>
           <p className="section-description">
-            Most recent subscription for this user.
+            Current or most recent subscription for this user.
           </p>
         </header>
 
@@ -201,7 +247,11 @@ export default async function AdminUserDetailPage({
               />
               <StatCell
                 label="Ends"
-                value={formatDate(subscription.subscription.endsAt)}
+                value={
+                  isFreeOngoing
+                    ? "Ongoing"
+                    : formatDate(subscription.subscription.endsAt)
+                }
               />
             </div>
           ) : (

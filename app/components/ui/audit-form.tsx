@@ -18,6 +18,7 @@ interface AuditFormProps {
   onSuccess?: (result: unknown) => void;
   onError?: (code: AuditErrorCode, message: string) => void;
   compact?: boolean;
+  isAdmin?: boolean;
 }
 
 /* =========================================================
@@ -28,6 +29,7 @@ export default function AuditForm({
   onSuccess,
   onError,
   compact = false,
+  isAdmin = false,
 }: AuditFormProps) {
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
@@ -100,9 +102,10 @@ export default function AuditForm({
         const code = result?.code as AuditErrorCode;
 
         if (
-          code === "NO_SUBSCRIPTION" ||
-          code === "AUDIT_LIMIT_REACHED" ||
-          code === "PROJECT_LIMIT_REACHED"
+          !isAdmin &&
+          (code === "NO_SUBSCRIPTION" ||
+            code === "AUDIT_LIMIT_REACHED" ||
+            code === "PROJECT_LIMIT_REACHED")
         ) {
           fail(
             code,
@@ -134,9 +137,10 @@ export default function AuditForm({
   }
 
   const isUpgradeError =
-    errorCode === "NO_SUBSCRIPTION" ||
-    errorCode === "AUDIT_LIMIT_REACHED" ||
-    errorCode === "PROJECT_LIMIT_REACHED";
+    !isAdmin &&
+    (errorCode === "NO_SUBSCRIPTION" ||
+      errorCode === "AUDIT_LIMIT_REACHED" ||
+      errorCode === "PROJECT_LIMIT_REACHED");
 
   return (
     <form onSubmit={handleSubmit} className="w-full">
@@ -254,8 +258,9 @@ export default function AuditForm({
           className="mt-3 text-center text-xs sm:text-left"
           style={{ color: "var(--text-muted)" }}
         >
-          Enter your website URL to check technical SEO, content,
-          crawlability, structured data, social metadata, and more.
+          {isAdmin
+            ? "Admin access: run audits free with no plan or usage limits."
+            : "Enter your website URL to check technical SEO, content, crawlability, structured data, social metadata, and more."}
         </p>
       )}
     </form>

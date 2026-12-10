@@ -15,6 +15,7 @@ type User = {
   id: string;
   name?: string | null;
   email: string;
+  role?: string | null;
   twoFactorEnabledAt: string | Date | null;
 };
 
@@ -159,9 +160,10 @@ export default function DashboardClient({
   // without a full page reload.
   const [upgradeBlocked, setUpgradeBlocked] = useState(false);
 
+  const isAdmin = user.role?.toLowerCase() === "admin";
   const displayName = user.name?.trim() || user.email.split("@")[0];
 
-  const canRunAudit = subscription.canRunAudit && !upgradeBlocked;
+  const canRunAudit = isAdmin || (subscription.canRunAudit && !upgradeBlocked);
 
   /* ---------- Load history ---------- */
 
@@ -218,9 +220,10 @@ export default function DashboardClient({
 
   function handleAuditError(code: AuditErrorCode) {
     if (
-      code === "NO_SUBSCRIPTION" ||
-      code === "AUDIT_LIMIT_REACHED" ||
-      code === "PROJECT_LIMIT_REACHED"
+      !isAdmin &&
+      (code === "NO_SUBSCRIPTION" ||
+        code === "AUDIT_LIMIT_REACHED" ||
+        code === "PROJECT_LIMIT_REACHED")
     ) {
       setUpgradeBlocked(true);
     }
@@ -291,13 +294,15 @@ export default function DashboardClient({
 
   /* ---------- Welcome subtitle ---------- */
 
-  const welcomeSubtitle = !subscription.hasSubscription
-    ? "Subscribe to start running SEO audits."
-    : subscription.auditsRemaining > 0
-      ? `You have ${subscription.auditsRemaining} audit${
-          subscription.auditsRemaining === 1 ? "" : "s"
-        } remaining this period.`
-      : "You've used all your audits for this period.";
+  const welcomeSubtitle = isAdmin
+    ? "Admin access: run audits free with unlimited usage."
+    : !subscription.hasSubscription
+      ? "Subscribe to start running SEO audits."
+      : subscription.auditsRemaining > 0
+        ? `You have ${subscription.auditsRemaining} audit${
+            subscription.auditsRemaining === 1 ? "" : "s"
+          } remaining this period.`
+        : "You've used all your audits for this period.";
 
   return (
     <div className="flex flex-col gap-6">
@@ -321,6 +326,7 @@ export default function DashboardClient({
             <section className="stripe-panel">
               <div className="px-6 py-6">
                 <AuditForm
+                  isAdmin={isAdmin}
                   onSuccess={handleAuditSuccess}
                   onError={handleAuditError}
                 />
@@ -1041,35 +1047,19 @@ function UpgradeGate({
           className="mb-6 max-w-md text-sm"
           style={{ color: "var(--text-muted)" }}
         >
-          {isQuotaExhausted ? (
-            <>
-              You've used {auditsUsed} of {auditLimit} audits on the{" "}
-              {planName ?? "current"} plan this period. Upgrade for more
-              audits, or wait until your next billing cycle.
-            </>
-          ) : (
-            <>
-              Subscribe to a plan to start crawling websites, uncover
-              SEO issues, and track your scores over time.
-            </>
-          )}
+          {isQuotaExhausted
+            ? `You've used ${auditsUsed} of ${auditLimit} audits on your ${
+                planName || "current"
+              } plan this period. Upgrade your plan to keep running audits.`
+            : "Choose a plan to start crawling websites and running SEO audits."}
         </p>
 
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          <a
-            href="/dashboard/subscription"
-            className="btn-stripe btn-stripe-primary"
-          >
-            {isQuotaExhausted ? "Upgrade plan" : "View plans"}
-          </a>
-
-          <a
-            href="/dashboard/subscription"
-            className="btn-stripe btn-stripe-secondary"
-          >
-            Compare plans
-          </a>
-        </div>
+        <Link
+          href="/pricing?from=dashboard"
+          className="btn-stripe btn-stripe-primary"
+        >
+          {isQuotaExhausted ? "Upgrade plan" : "Choose a plan"}
+        </Link>
       </div>
     </section>
   );

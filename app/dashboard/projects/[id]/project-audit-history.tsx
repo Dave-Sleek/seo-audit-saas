@@ -103,15 +103,18 @@ function getChangeClass(value: number | null) {
 export default function ProjectAuditHistory({
   projectId,
   role,
+  isAdmin = false,
 }: {
   projectId: string;
   role: "owner" | "collaborator";
+  isAdmin?: boolean;
 }) {
   const [data, setData] = useState<HistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   const isOwner = role === "owner";
+  const canManageProject = isOwner || isAdmin;
 
   useEffect(() => {
     async function loadHistory() {
@@ -219,8 +222,13 @@ export default function ProjectAuditHistory({
               {data.project.domain}
             </span>
 
-            {/* 👇 NEW: shared-with-you badge for collaborators */}
-            {!isOwner && (
+            {isAdmin && !isOwner && (
+              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-indigo-700">
+                Admin access
+              </span>
+            )}
+
+            {!canManageProject && (
               <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-500">
                 Shared with you · View only
               </span>
@@ -239,8 +247,7 @@ export default function ProjectAuditHistory({
         </div>
 
         <div className="flex flex-wrap gap-2 self-start lg:self-auto">
-          {/* 👇 NEW: Team settings link — owner only */}
-          {isOwner && (
+          {canManageProject && (
             <Link
               href={`/dashboard/projects/${projectId}/settings/team`}
               className="btn-stripe btn-stripe-secondary"
@@ -366,7 +373,7 @@ export default function ProjectAuditHistory({
             </div>
             <div className="empty-state-title">No audits yet</div>
             <p className="empty-state-description">
-              {isOwner
+              {canManageProject
                 ? "Run your first audit to start building your SEO history and track improvements over time."
                 : "No audits have been run on this project yet."}
             </p>
@@ -534,10 +541,10 @@ export default function ProjectAuditHistory({
       )}
 
       {/* =====================================================
-          Danger zone — Delete project (OWNER ONLY)
+          Danger zone — Delete project (OWNER OR ADMIN)
       ===================================================== */}
 
-      {isOwner && (
+      {canManageProject && (
         <section className="stripe-panel border-red-200">
           <div className="flex flex-col gap-5 px-5 py-5 sm:flex-row sm:items-center sm:justify-between lg:px-6">
             <div>

@@ -14,6 +14,7 @@ import {
   projects,
   subscriptionUsage,
   subscriptions,
+  users,
 } from "@/app/db/schema";
 
 /* =========================================================
@@ -30,6 +31,8 @@ const ACTIVE_SUBSCRIPTION_STATUSES = [
   "active",
   "non_renewing",
 ] as const;
+
+const UNLIMITED_LIMIT = 1_000_000_000;
 
 /* =========================================================
    TYPES
@@ -146,6 +149,25 @@ type ReservationFailure = {
 /* =========================================================
    INTERNAL HELPERS
 ========================================================= */
+
+async function isAdminUser(userId: string): Promise<boolean> {
+  const [user] = await db
+    .select({ role: users.role })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+
+  return user?.role?.toLowerCase() === "admin";
+}
+
+function adminUnlimitedResult(used = 0): UsageResult {
+  return {
+    allowed: true,
+    used,
+    limit: UNLIMITED_LIMIT,
+    remaining: UNLIMITED_LIMIT,
+  };
+}
 
 /**
  * Load the currently active subscription + plan for a user.
@@ -303,8 +325,34 @@ async function getActiveProjectCount(userId: string): Promise<number> {
 export async function getUsageSummary(
   userId: string
 ): Promise<UsageSummary> {
-  const active = await getActiveSubscriptionWithPlan(userId);
   const projectsUsed = await getActiveProjectCount(userId);
+
+  if (await isAdminUser(userId)) {
+    return {
+      subscription: null,
+      plan: {
+        id: "admin",
+        name: "Admin",
+        slug: "admin",
+        currency: "NGN",
+        interval: "unlimited",
+        auditLimit: UNLIMITED_LIMIT,
+        pagesPerAudit: UNLIMITED_LIMIT,
+        aiRecommendationLimit: UNLIMITED_LIMIT,
+        maxProjects: UNLIMITED_LIMIT,
+      },
+      usage: null,
+      limits: {
+        audits: UNLIMITED_LIMIT,
+        pagesPerAudit: UNLIMITED_LIMIT,
+        aiRecommendations: UNLIMITED_LIMIT,
+        projects: UNLIMITED_LIMIT,
+      },
+      projectsUsed,
+    };
+  }
+
+  const active = await getActiveSubscriptionWithPlan(userId);
 
   if (!active) {
     return {
@@ -377,6 +425,10 @@ export async function getUsageSummary(
 export async function checkAuditLimit(
   userId: string
 ): Promise<UsageResult> {
+  if (await isAdminUser(userId)) {
+    return adminUnlimitedResult(0);
+  }
+
   const active = await getActiveSubscriptionWithPlan(userId);
 
   if (!active) {
@@ -428,6 +480,10 @@ export async function checkAuditLimit(
 export async function consumeAudit(
   userId: string
 ): Promise<UsageResult> {
+  if (await isAdminUser(userId)) {
+    return adminUnlimitedResult(0);
+  }
+
   const active = await getActiveSubscriptionWithPlan(userId);
 
   if (!active) {
@@ -508,6 +564,80 @@ export async function reserveAuditAndProject(
     isActive?: boolean;
   }
 ): Promise<AuditReservationResult> {
+  if (await isAdminUser(userId)) {
+    return await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
+      );
+
+      const existingProjects = await tx
+        .select()
+        .from(projects)
+        .where(
+          and(
+            eq(projects.userId, userId),
+            eq(projects.domain, projectData.domain)
+          )
+        )
+        .limit(1);
+
+      let project = existingProjects[0] ?? null;
+      let projectCreated = false;
+
+      if (!project) {
+        const insertedProject = await tx
+          .insert(projects)
+          .values({
+            userId,
+            name: projectData.name,
+            domain: projectData.domain,
+            description: projectData.description ?? null,
+            isActive: projectData.isActive ?? true,
+          })
+          .returning();
+
+        project = insertedProject[0];
+        projectCreated = true;
+      }
+
+      if (!project) {
+        throw new Error("PROJECT_CREATION_FAILED");
+      }
+
+      const activeProjectsCountResult = await tx
+        .select({ count: sql<number>`count(*)` })
+        .from(projects)
+        .where(
+          and(eq(projects.userId, userId), eq(projects.isActive, true))
+        );
+
+      const finalProjectsUsed = Number(
+        activeProjectsCountResult[0]?.count ?? 0
+      );
+
+      return {
+        allowed: true,
+        code: null,
+        message: null,
+        project,
+        projectCreated,
+        plan: {
+          id: "admin",
+          name: "Admin",
+          slug: "admin",
+          currency: "NGN",
+          interval: "unlimited",
+          auditLimit: UNLIMITED_LIMIT,
+          pagesPerAudit: UNLIMITED_LIMIT,
+          aiRecommendationLimit: UNLIMITED_LIMIT,
+          maxProjects: UNLIMITED_LIMIT,
+        },
+        auditUsage: adminUnlimitedResult(0),
+        projectUsage: adminUnlimitedResult(finalProjectsUsed),
+      };
+    });
+  }
+
   /*
    * Use an object wrapper instead of a bare `let`.
    *
@@ -849,6 +979,10 @@ export async function refundAuditReservation(
     projectId?: string;
   } = {}
 ): Promise<void> {
+  if (await isAdminUser(userId)) {
+    return;
+  }
+
   await db.transaction(async (tx) => {
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`
@@ -935,6 +1069,10 @@ export async function checkPageLimit(
     };
   }
 
+  if (await isAdminUser(userId)) {
+    return adminUnlimitedResult(0);
+  }
+
   const active = await getActiveSubscriptionWithPlan(userId);
 
   if (!active) {
@@ -971,6 +1109,10 @@ export async function recordPagesCrawled(
 ): Promise<UsageResult> {
   if (!Number.isInteger(pageCount) || pageCount <= 0) {
     throw new Error("Page count must be greater than zero.");
+  }
+
+  if (await isAdminUser(userId)) {
+    return adminUnlimitedResult(0);
   }
 
   const active = await getActiveSubscriptionWithPlan(userId);
@@ -1034,6 +1176,10 @@ export async function consumePages(
 export async function checkAIRecommendationLimit(
   userId: string
 ): Promise<UsageResult> {
+  if (await isAdminUser(userId)) {
+    return adminUnlimitedResult(0);
+  }
+
   const active = await getActiveSubscriptionWithPlan(userId);
 
   if (!active) {
@@ -1086,6 +1232,10 @@ export async function checkAIRecommendationLimit(
 export async function consumeAIRecommendation(
   userId: string
 ): Promise<UsageResult> {
+  if (await isAdminUser(userId)) {
+    return adminUnlimitedResult(0);
+  }
+
   const active = await getActiveSubscriptionWithPlan(userId);
 
   if (!active) {
@@ -1171,6 +1321,10 @@ export async function consumeAIRecommendation(
 export async function refundAIRecommendation(
   userId: string
 ): Promise<void> {
+  if (await isAdminUser(userId)) {
+    return;
+  }
+
   await db.transaction(async (tx) => {
     const now = new Date();
 
@@ -1233,6 +1387,11 @@ export async function refundAIRecommendation(
 export async function checkProjectLimit(
   userId: string
 ): Promise<UsageResult> {
+  if (await isAdminUser(userId)) {
+    const used = await getActiveProjectCount(userId);
+    return adminUnlimitedResult(used);
+  }
+
   const active = await getActiveSubscriptionWithPlan(userId);
 
   if (!active) {
