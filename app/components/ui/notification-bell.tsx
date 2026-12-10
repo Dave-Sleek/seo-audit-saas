@@ -123,7 +123,7 @@ export function NotificationBell() {
 
       {open && (
         <div
-          className="absolute right-0 top-full z-50 mt-2 w-96 overflow-hidden rounded-xl border shadow-lg"
+          className="fixed inset-x-4 top-16 z-50 max-w-full overflow-hidden rounded-xl border shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96"
           style={{
             borderColor: "var(--border)",
             background: "var(--surface)",
@@ -147,7 +147,7 @@ export function NotificationBell() {
             )}
           </header>
 
-          <div className="max-h-96 overflow-y-auto">
+          <div className="max-h-[70vh] overflow-y-auto sm:max-h-96">
             {loading && items.length === 0 ? (
               <div className="p-6 text-center">
                 <p
@@ -172,11 +172,10 @@ export function NotificationBell() {
                   <li key={n.id}>
                     <Link
                       href={n.actionUrl ?? "#"}
-                      onClick={() => {
+                      onClick={(e) => {
                         if (!n.readAt) markRead(n.id);
                         if (!n.actionUrl) {
-                          // If there's no action URL, don't navigate
-                          // away — just mark as read.
+                          e.preventDefault();
                           return;
                         }
                         setOpen(false);
@@ -197,7 +196,7 @@ export function NotificationBell() {
                         aria-hidden="true"
                       />
 
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 break-words">
                         <div
                           className="text-sm font-medium"
                           style={{ color: "var(--text-primary)" }}
