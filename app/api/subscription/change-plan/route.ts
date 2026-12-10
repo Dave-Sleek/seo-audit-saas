@@ -23,6 +23,15 @@ export async function POST(request: Request) {
     );
   }
 
+  if (user.role?.toLowerCase() === "admin") {
+    return NextResponse.json(
+      {
+        error: "Admin accounts do not require subscription plan changes.",
+      },
+      { status: 403 }
+    );
+  }
+
   /* ---------- Parse body ---------- */
 
   const body = await request.json().catch(() => null);
@@ -95,21 +104,17 @@ export async function POST(request: Request) {
 
   /* ---------- Decide: upgrade or downgrade ---------- */
 
-  /*
-   * Compare the *effective daily rate* of each plan rather
-   * than the raw price. This handles interval mismatches:
-   * a ₦50,000/year plan is cheaper per day than a ₦5,000/month
-   * plan, so switching from yearly to monthly is an *upgrade*
-   * even though the annual price is higher.
-   */
+  const currentPrice = Number(currentPlan.price);
+  const newPrice = Number(newPlan.price);
+  const isFromFree = currentPrice === 0;
+
   const currentDaily =
-    Number(currentPlan.price) /
-    daysInInterval(currentPlan.interval);
+    currentPrice / daysInInterval(currentPlan.interval);
 
   const newDaily =
-    Number(newPlan.price) / daysInInterval(newPlan.interval);
+    newPrice / daysInInterval(newPlan.interval);
 
-  const isUpgrade = newDaily > currentDaily;
+  const isUpgrade = isFromFree ? newPrice > 0 : newDaily > currentDaily;
 
   /* ---------- Upgrade: hand off to checkout ---------- */
 
@@ -119,6 +124,7 @@ export async function POST(request: Request) {
       subscriptionId: subscription.id,
       currentPlanId: currentPlan.id,
       newPlanId: newPlan.id,
+      immediateStart: isFromFree,
     });
 
     return NextResponse.json({
@@ -126,22 +132,13 @@ export async function POST(request: Request) {
       planId: newPlan.id,
       planSlug: newPlan.slug,
       planName: newPlan.name,
+      immediateStart: isFromFree,
+      replaceSubscriptionId: isFromFree ? subscription.id : null,
     });
   }
 
   /* ---------- Downgrade: not supported as self-service ---------- */
 
-  /*
-   * Paystack doesn't offer a clean API to change a
-   * subscription's plan mid-cycle. Doing it properly would
-   * require a user-approved checkout at the new price, which
-   * is exactly what "cancel and resubscribe" achieves.
-   *
-   * So we block downgrades here with a clear message. The
-   * modal shows the same explanation to the user, but this
-   * route is the authoritative source of truth — any client
-   * that calls it directly gets a correct error.
-   */
   return NextResponse.json(
     {
       error:

@@ -13,8 +13,8 @@ import {
 export async function POST(request: NextRequest) {
   try {
     /* ---------------------------------------------------------
-     * 1. Authenticate user
-     * --------------------------------------------------------- */
+       1. Authenticate user
+    --------------------------------------------------------- */
 
     const user = await getCurrentUser();
 
@@ -25,9 +25,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (user.role?.toLowerCase() === "admin") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Admin accounts do not require a paid subscription.",
+        },
+        { status: 403 }
+      );
+    }
+
     /* ---------------------------------------------------------
-     * 2. Read request body
-     * --------------------------------------------------------- */
+       2. Read request body
+    --------------------------------------------------------- */
 
     let body: { planId?: string };
 
@@ -50,11 +60,11 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 3. Load plan from database
-     *
-     * Never trust the price, currency, interval, or Paystack
-     * plan code supplied by the browser.
-     * --------------------------------------------------------- */
+       3. Load plan from database
+       *
+       * Never trust the price, currency, interval, or Paystack
+       * plan code supplied by the browser.
+    --------------------------------------------------------- */
 
     const [plan] = await db
       .select()
@@ -70,8 +80,8 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 4. Plan must be active
-     * --------------------------------------------------------- */
+       4. Plan must be active
+    --------------------------------------------------------- */
 
     if (!plan.isActive) {
       return NextResponse.json(
@@ -81,8 +91,8 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 5. Free plans don't go through Paystack
-     * --------------------------------------------------------- */
+       5. Free plans don't go through Paystack
+    --------------------------------------------------------- */
 
     if (plan.price <= 0) {
       return NextResponse.json(
@@ -92,8 +102,8 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 6. Paid recurring plans must have a Paystack plan code
-     * --------------------------------------------------------- */
+       6. Paid recurring plans must have a Paystack plan code
+    --------------------------------------------------------- */
 
     if (!plan.paystackPlanCode) {
       return NextResponse.json(
@@ -106,23 +116,23 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 7. Generate unique payment reference
-     * --------------------------------------------------------- */
+       7. Generate unique payment reference
+    --------------------------------------------------------- */
 
     const reference = generatePaymentReference();
 
     /* ---------------------------------------------------------
-     * 8. Amount
-     *
-     * plans.price is stored in the smallest currency unit
-     * (kobo for NGN) — the same unit Paystack expects.
-     *
-     * No conversion needed.
-     * --------------------------------------------------------- */
+       8. Amount
+       *
+       * plans.price is stored in the smallest currency unit
+       * (kobo for NGN) — the same unit Paystack expects.
+       *
+       * No conversion needed.
+    --------------------------------------------------------- */
 
     /* ---------------------------------------------------------
-     * 9. Create pending payment locally
-     * --------------------------------------------------------- */
+       9. Create pending payment locally
+    --------------------------------------------------------- */
 
     const [payment] = await db
       .insert(payments)
@@ -147,8 +157,8 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 10. Initialize transaction with Paystack
-     * --------------------------------------------------------- */
+       10. Initialize transaction with Paystack
+    --------------------------------------------------------- */
 
     let paystackResponse;
 
@@ -199,14 +209,14 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 11. Save provider transaction ID
-     *
-     * Column name in DB is provider_transaction_id.
-     *
-     * Paystack returns the transaction id here. If it's absent
-     * (older API responses), the callback handler will set it
-     * after verification.
-     * --------------------------------------------------------- */
+       11. Save provider transaction ID
+       *
+       * Column name in DB is provider_transaction_id.
+       *
+       * Paystack returns the transaction id here. If it's absent
+       * (older API responses), the callback handler will set it
+       * after verification.
+    --------------------------------------------------------- */
 
     if (paystackResponse.data?.id) {
       await db
@@ -219,8 +229,8 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 12. Return checkout information
-     * --------------------------------------------------------- */
+       12. Return checkout information
+    --------------------------------------------------------- */
 
     return NextResponse.json({
       success: true,

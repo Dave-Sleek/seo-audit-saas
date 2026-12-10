@@ -1004,7 +1004,7 @@ export async function isPaidSubscriber(
   userId: string
 ): Promise<boolean> {
   if (await isAdminUser(userId)) {
-    return false;
+    return true;
   }
 
   const plan = await getCurrentPlan(userId);

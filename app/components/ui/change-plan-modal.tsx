@@ -60,36 +60,25 @@ function classifyChange({
   targetPrice: number;
   targetInterval: string;
 }): ChangeDirection {
-  /*
-   * Force numeric — DB numerics can come back as strings,
-   * and "1200000" > "500000" is FALSE in string comparison.
-   */
   const cPrice = Number(currentPrice);
   const tPrice = Number(targetPrice);
 
-  const currentDaily =
-    cPrice / daysInInterval(currentInterval);
-  const targetDaily =
-    tPrice / daysInInterval(targetInterval);
+  const currentDaily = cPrice / daysInInterval(currentInterval);
+  const targetDaily = tPrice / daysInInterval(targetInterval);
 
-  /* Same effective rate → not a change */
   if (Math.abs(targetDaily - currentDaily) < 0.01) {
     return "no_change";
   }
 
-  /* Switching to a free plan is a cancellation */
   if (tPrice === 0) {
     return "to_free";
   }
 
-  /* Switching FROM free is always an upgrade */
   if (cPrice === 0) {
     return "upgrade";
   }
 
-  return targetDaily > currentDaily
-    ? "upgrade"
-    : "paid_downgrade";
+  return targetDaily > currentDaily ? "upgrade" : "paid_downgrade";
 }
 
 /* =========================================================
@@ -105,12 +94,10 @@ export function ChangePlanModal({
   const [step, setStep] = useState<Step>({ kind: "confirm" });
   const [mounted, setMounted] = useState(false);
 
-  /* Hydration gate — portals only run on the client */
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  /* Lock body scroll while open */
   useEffect(() => {
     if (!open) return;
 
@@ -122,7 +109,6 @@ export function ChangePlanModal({
     };
   }, [open]);
 
-  /* Escape to close */
   useEffect(() => {
     if (!open) return;
 
@@ -134,11 +120,8 @@ export function ChangePlanModal({
     }
 
     document.addEventListener("keydown", onKey);
-    return () =>
-      document.removeEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [open, onClose]);
-
-  /* ---------- Derived values (before any early return) ---------- */
 
   const direction = classifyChange({
     currentPrice: Number(current.price),
@@ -148,25 +131,21 @@ export function ChangePlanModal({
   });
 
   const effectiveDate = new Date(current.endsAt);
-  const formattedEffective = effectiveDate.toLocaleDateString(
-    "en-US",
-    { month: "long", day: "numeric", year: "numeric" }
-  );
-
-  /* ---------- Actions ---------- */
+  const formattedEffective = effectiveDate.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
 
   async function handleConfirm() {
     setStep({ kind: "processing" });
 
     try {
-      const res = await fetch(
-        "/api/subscription/change-plan",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ planId: target.id }),
-        }
-      );
+      const res = await fetch("/api/subscription/change-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: target.id }),
+      });
 
       const data = await res.json();
 
@@ -179,9 +158,23 @@ export function ChangePlanModal({
       }
 
       if (data.action === "checkout") {
-        window.location.href = `/api/payments/initialize?planId=${encodeURIComponent(
-          target.id
-        )}`;
+        const initRes = await fetch("/api/payments/initialize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ planId: target.id }),
+        });
+
+        const initData = await initRes.json();
+
+        if (!initRes.ok || !initData.authorizationUrl) {
+          setStep({
+            kind: "error",
+            message: initData.error ?? "Unable to initialize checkout.",
+          });
+          return;
+        }
+
+        window.location.href = initData.authorizationUrl;
         return;
       }
 
@@ -203,8 +196,6 @@ export function ChangePlanModal({
   }
 
   if (!mounted || !open) return null;
-
-  /* ---------- Render through portal ---------- */
 
   return createPortal(
     <div
@@ -239,14 +230,8 @@ export function ChangePlanModal({
 
         {step.kind === "processing" && (
           <div className="px-6 py-12 text-center">
-            <div
-              className="spinner-stripe mx-auto mb-4"
-              aria-hidden="true"
-            />
-            <p
-              className="text-sm"
-              style={{ color: "var(--text-muted)" }}
-            >
+            <div className="spinner-stripe mx-auto mb-4" aria-hidden="true" />
+            <p className="text-sm" style={{ color: "var(--text-muted)" }}>
               Preparing checkout...
             </p>
           </div>
@@ -258,8 +243,7 @@ export function ChangePlanModal({
               className="rounded-lg border px-4 py-3"
               style={{
                 borderColor: "var(--danger)",
-                background:
-                  "var(--danger-light, rgba(239,68,68,0.08))",
+                background: "var(--danger-light, rgba(239,68,68,0.08))",
               }}
               role="alert"
             >
@@ -320,6 +304,8 @@ function ConfirmView({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const isFromFree = Number(current.price) === 0;
+
   const title =
     direction === "upgrade"
       ? `Upgrade to ${target.name}`
@@ -329,7 +315,9 @@ function ConfirmView({
 
   const subtitle =
     direction === "upgrade"
-      ? "You'll be charged now and the new plan begins after your current period ends."
+      ? isFromFree
+        ? `You'll be charged now and ${target.name} activates immediately.`
+        : "You'll be charged now and the new plan begins after your current period ends."
       : direction === "paid_downgrade"
         ? "Downgrades aren't self-service yet. Here's what to do."
         : direction === "to_free"
@@ -349,10 +337,7 @@ function ConfirmView({
           {title}
         </h2>
         {subtitle && (
-          <p
-            className="mt-1 text-sm"
-            style={{ color: "var(--text-muted)" }}
-          >
+          <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
             {subtitle}
           </p>
         )}
@@ -405,8 +390,7 @@ function ConfirmView({
           </button>
         )}
 
-        {(direction === "paid_downgrade" ||
-          direction === "to_free") && (
+        {(direction === "paid_downgrade" || direction === "to_free") && (
           <Link
             href="/dashboard/subscription"
             className="btn-stripe btn-stripe-primary"
@@ -432,6 +416,8 @@ function UpgradeContent({
   current: CurrentPlanInfo;
   formattedEffective: string;
 }) {
+  const isFromFree = Number(current.price) === 0;
+
   return (
     <>
       <div className="flex flex-col gap-4">
@@ -445,20 +431,14 @@ function UpgradeContent({
         />
 
         <div className="flex items-center gap-3">
-          <div
-            className="h-px flex-1"
-            style={{ background: "var(--border)" }}
-          />
+          <div className="h-px flex-1" style={{ background: "var(--border)" }} />
           <span
             className="text-xs font-semibold uppercase tracking-wide"
             style={{ color: "var(--text-muted)" }}
           >
             changes to
           </span>
-          <div
-            className="h-px flex-1"
-            style={{ background: "var(--border)" }}
-          />
+          <div className="h-px flex-1" style={{ background: "var(--border)" }} />
         </div>
 
         <PlanRow
@@ -499,17 +479,32 @@ function UpgradeContent({
             className="text-sm leading-relaxed"
             style={{ color: "var(--text-secondary)" }}
           >
-            You&apos;ll pay{" "}
-            <strong>
-              {formatPrice({
-                price: Number(target.price),
-                currency: target.currency,
-              })}
-            </strong>{" "}
-            now. Your current plan stays active until{" "}
-            <strong>{formattedEffective}</strong>, then{" "}
-            {target.name} begins and runs for one{" "}
-            {normalizeInterval(target.interval)}.
+            {isFromFree ? (
+              <>
+                You&apos;ll pay{" "}
+                <strong>
+                  {formatPrice({
+                    price: Number(target.price),
+                    currency: target.currency,
+                  })}
+                </strong>{" "}
+                now and your <strong>{target.name}</strong> plan starts
+                immediately for one {normalizeInterval(target.interval)}.
+              </>
+            ) : (
+              <>
+                You&apos;ll pay{" "}
+                <strong>
+                  {formatPrice({
+                    price: Number(target.price),
+                    currency: target.currency,
+                  })}
+                </strong>{" "}
+                now. Your current plan stays active until{" "}
+                <strong>{formattedEffective}</strong>, then {target.name} begins
+                and runs for one {normalizeInterval(target.interval)}.
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -535,10 +530,9 @@ function PaidDowngradeContent({
       title={`Can't switch to ${target.name} right now`}
       body={
         <>
-          We don&apos;t support self-service downgrades yet. To
-          switch to {target.name}, cancel your current{" "}
-          {current.name} subscription first, then resubscribe once
-          your current period ends on{" "}
+          We don&apos;t support self-service downgrades yet. To switch to{" "}
+          {target.name}, cancel your current {current.name} subscription first,
+          then resubscribe once your current period ends on{" "}
           <strong style={{ color: "var(--text-secondary)" }}>
             {formattedEffective}
           </strong>
@@ -569,8 +563,8 @@ function ToFreeContent({
           <strong style={{ color: "var(--text-secondary)" }}>
             {formattedEffective}
           </strong>
-          . After that, you&apos;ll be on the Free plan and
-          won&apos;t be charged again.
+          . After that, you&apos;ll be on the Free plan and won&apos;t be
+          charged again.
         </>
       }
     />
@@ -578,7 +572,7 @@ function ToFreeContent({
 }
 
 /* =========================================================
-   INFO PANEL (shared shape for both non-upgrade cases)
+   INFO PANEL
 ========================================================= */
 
 function InfoPanel({
@@ -665,12 +659,8 @@ function PlanRow({
     <div
       className="flex items-center justify-between rounded-lg border p-4"
       style={{
-        borderColor: highlight
-          ? "var(--primary)"
-          : "var(--border)",
-        background: subtle
-          ? "var(--border-light)"
-          : "transparent",
+        borderColor: highlight ? "var(--primary)" : "var(--border)",
+        background: subtle ? "var(--border-light)" : "transparent",
       }}
     >
       <div>
@@ -694,10 +684,7 @@ function PlanRow({
         >
           {formatPrice({ price: Number(price), currency })}
         </div>
-        <div
-          className="text-xs"
-          style={{ color: "var(--text-muted)" }}
-        >
+        <div className="text-xs" style={{ color: "var(--text-muted)" }}>
           per {normalizeInterval(interval)}
         </div>
       </div>

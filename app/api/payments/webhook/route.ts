@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 
 import { db } from "@/app/db";
 import { payments, plans, subscriptions } from "@/app/db/schema";
@@ -65,14 +65,53 @@ type PaystackInvoiceData = {
 };
 
 /* =========================================================
+   HELPERS
+   ========================================================= */
+
+async function expireOtherActiveSubscriptions(
+  userId: string,
+  keepSubscriptionId: string
+) {
+  const now = new Date();
+  const rows = await db
+    .select({
+      id: subscriptions.id,
+      status: subscriptions.status,
+      planPrice: plans.price,
+    })
+    .from(subscriptions)
+    .innerJoin(plans, eq(subscriptions.planId, plans.id))
+    .where(
+      and(
+        eq(subscriptions.userId, userId),
+        ne(subscriptions.id, keepSubscriptionId),
+        eq(subscriptions.status, "active")
+      )
+    );
+
+  for (const row of rows) {
+    if (Number(row.planPrice) === 0) {
+      await db
+        .update(subscriptions)
+        .set({
+          status: "expired",
+          endsAt: now,
+          updatedAt: now,
+        })
+        .where(eq(subscriptions.id, row.id));
+    }
+  }
+}
+
+/* =========================================================
    WEBHOOK
    ========================================================= */
 
 export async function POST(request: NextRequest) {
   try {
     /* ---------------------------------------------------------
-     * 1. Read raw body
-     * --------------------------------------------------------- */
+       1. Read raw body
+    --------------------------------------------------------- */
 
     const rawBody = await request.text();
 
@@ -84,8 +123,8 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 2. Verify signature
-     * --------------------------------------------------------- */
+       2. Verify signature
+    --------------------------------------------------------- */
 
     const signature = request.headers.get("x-paystack-signature");
 
@@ -106,8 +145,8 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 3. Parse payload
-     * --------------------------------------------------------- */
+       3. Parse payload
+    --------------------------------------------------------- */
 
     let payload: { event?: string; data?: unknown };
 
@@ -131,8 +170,8 @@ export async function POST(request: NextRequest) {
     }
 
     /* ---------------------------------------------------------
-     * 4. Dispatch by event type
-     * --------------------------------------------------------- */
+       4. Dispatch by event type
+    --------------------------------------------------------- */
 
     try {
       switch (event) {
@@ -273,6 +312,12 @@ async function handleChargeSuccess(data: PaystackChargeSuccessData) {
       paymentId: updatedPayment.id,
       userId: updatedPayment.userId,
     });
+
+    /* Close out any active free subscription so the paid plan takes over cleanly */
+    await expireOtherActiveSubscriptions(
+      updatedPayment.userId,
+      activatedSubscription.id
+    );
 
     /* Load the plan for the notification body */
     const [plan] = await db
