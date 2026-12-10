@@ -194,14 +194,18 @@ function formatDate(value: string | null) {
 export default function AuditReportClient({
   auditId,
   canExport,
+  isAdmin = false,
 }: {
   auditId: string;
   canExport: boolean;
+  isAdmin?: boolean;
 }) {
   const [report, setReport] = useState<AuditReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showUpgrade, setShowUpgrade] = useState(false);
+
+  const canDownload = canExport || isAdmin;
 
   useEffect(() => {
     async function loadReport() {
@@ -256,10 +260,12 @@ export default function AuditReportClient({
   /* ---------- EXPORT ---------- */
 
   function handleExport() {
-    if (!canExport) {
+    if (!canDownload) {
       setShowUpgrade(true);
       return;
     }
+
+    setShowUpgrade(false);
 
     // Expand all <details> so metadata lands in the printed PDF.
     document
@@ -489,7 +495,7 @@ export default function AuditReportClient({
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
               <span>Download PDF</span>
-              {!canExport && (
+              {!canDownload && (
                 <svg
                   width="12"
                   height="12"
@@ -532,6 +538,25 @@ export default function AuditReportClient({
             </Link>
           </div>
         </div>
+
+        {showUpgrade && !canDownload && (
+          <div className="stripe-alert stripe-alert-warning no-print" role="alert">
+            <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="font-semibold">PDF export requires a paid plan</div>
+                <div className="text-xs">
+                  Upgrade your subscription to export SEO audit reports as PDF.
+                </div>
+              </div>
+              <Link
+                href="/dashboard/subscription"
+                className="btn-stripe btn-stripe-primary self-start sm:self-auto"
+              >
+                View plans
+              </Link>
+            </div>
+          </div>
+        )}
 
         {/* =====================================================
             METADATA STRIP
@@ -926,7 +951,10 @@ export default function AuditReportClient({
             </p>
           </header>
 
-          <div className="stripe-table-wrapper" style={{ border: 0, borderRadius: 0 }}>
+          <div
+            className="stripe-table-wrapper"
+            style={{ border: 0, borderRadius: 0 }}
+          >
             <table className="stripe-table">
               <thead>
                 <tr>
@@ -1011,148 +1039,37 @@ export default function AuditReportClient({
 
             {!report.comparison.previous ? (
               <div className="stripe-alert stripe-alert-info">
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  style={{ flexShrink: 0, marginTop: 1 }}
-                >
-                  <line x1="3" y1="12" x2="21" y2="12" />
-                  <polyline points="8 7 3 12 8 17" />
-                  <polyline points="16 7 21 12 16 17" />
-                </svg>
                 <div>
-                  <div className="font-semibold">
-                    First audit for this project
-                  </div>
-                  <div className="mt-0.5">
-                    Future audits will be compared against this result.
-                  </div>
+                  No previous completed audit is available for comparison yet.
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                <div className="metric-card">
-                  <div className="metric-label">Previous score</div>
-                  <div className="metric-value">
-                    {report.comparison.previous.score ?? "—"}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div
+                    className="text-sm font-semibold"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    Previous audit ({formatDate(report.comparison.previous.createdAt)})
+                  </div>
+                  <div
+                    className="mt-1 text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Pages crawled: {report.comparison.previous.pagesCrawled ?? 0} ·
+                    Errors: {report.comparison.previous.pagesWithErrors ?? 0} ·
+                    Warnings: {report.comparison.previous.pagesWithWarnings ?? 0}
                   </div>
                 </div>
 
-                <div className="metric-card">
-                  <div className="metric-label">Current score</div>
-                  <div
-                    className={`metric-value ${scoreColorClass(
-                      report.summary.score
-                    )}`}
-                  >
-                    {report.summary.score}
-                  </div>
-                </div>
-
-                <div className="metric-card">
-                  <div className="metric-label">Change</div>
-                  <div
-                    className="metric-value"
-                    style={{
-                      color:
-                        (report.comparison.scoreChange ?? 0) >= 0
-                          ? "var(--success)"
-                          : "var(--danger)",
-                    }}
-                  >
-                    {(report.comparison.scoreChange ?? 0) >= 0 ? "+" : ""}
-                    {report.comparison.scoreChange ?? 0}
-                  </div>
-                </div>
+                <span className={scoreBadgeClass(report.comparison.previous.score)}>
+                  Previous score: {report.comparison.previous.score ?? "—"}
+                </span>
               </div>
             )}
           </div>
         </section>
       </div>
-
-      {/* =====================================================
-          UPGRADE MODAL
-      ====================================================== */}
-      {showUpgrade && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="upgrade-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(10, 37, 64, 0.55)" }}
-          onClick={() => setShowUpgrade(false)}
-        >
-          <div
-            className="stripe-panel w-full max-w-md"
-            style={{ padding: 0 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-6">
-              <div
-                className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl"
-                style={{
-                  background: "var(--primary-light, #eef2ff)",
-                  color: "var(--primary)",
-                }}
-                aria-hidden="true"
-              >
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                </svg>
-              </div>
-
-              <h2
-                id="upgrade-title"
-                className="section-title mb-2"
-              >
-                PDF export is a paid feature
-              </h2>
-
-              <p
-                className="mb-5 text-sm leading-6"
-                style={{ color: "var(--text-muted)" }}
-              >
-                Upgrade to a paid plan to download this audit report
-                as a branded PDF you can share with clients or your
-                team. Free plans can still view the report online.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Link
-                  href="/dashboard/billing"
-                  className="btn-stripe btn-stripe-primary"
-                >
-                  View plans
-                </Link>
-
-                <button
-                  type="button"
-                  onClick={() => setShowUpgrade(false)}
-                  className="btn-stripe btn-stripe-secondary"
-                >
-                  Not now
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }
