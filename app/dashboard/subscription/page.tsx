@@ -28,30 +28,6 @@ function daysUntil(date: Date): number {
 }
 
 /**
- * Convert a plan interval into the singular unit noun for UI copy.
- */
-function normalizeInterval(interval: string): string {
-  switch (interval.toLowerCase()) {
-    case "monthly":
-      return "month";
-    case "yearly":
-    case "annual":
-      return "year";
-    case "weekly":
-      return "week";
-    case "daily":
-      return "day";
-    case "quarterly":
-      return "quarter";
-    case "biannual":
-    case "semiannual":
-      return "6 months";
-    default:
-      return "period";
-  }
-}
-
-/**
  * Plural form of the interval unit.
  */
 function pluralizeInterval(interval: string): string {
@@ -303,25 +279,31 @@ export default async function SubscriptionPage() {
   const subscription = summary.subscription;
   const usage = summary.usage;
 
+  const isFree =
+    plan.slug.toLowerCase() === "free" ||
+    plan.name.toLowerCase() === "free" ||
+    subscription.endsAt.getUTCFullYear() >= 2090;
+
   const auditsUsed = usage?.auditsUsed ?? 0;
   const pagesCrawled = usage?.pagesCrawled ?? 0;
   const aiRecommendationsUsed = usage?.aiRecommendationsUsed ?? 0;
 
-  const isWithinPeriod = subscription.endsAt > new Date();
+  const isWithinPeriod = isFree || subscription.endsAt > new Date();
 
   const isActive =
     (subscription.status === "active" ||
       subscription.status === "non_renewing") &&
     isWithinPeriod;
 
-  const isPastDue = subscription.status === "past_due" && isWithinPeriod;
+  const isPastDue =
+    !isFree && subscription.status === "past_due" && isWithinPeriod;
   const isNonRenewing =
-    subscription.status === "non_renewing" && isWithinPeriod;
-  const isExpired = !isWithinPeriod;
+    !isFree && subscription.status === "non_renewing" && isWithinPeriod;
+  const isExpired = !isFree && !isWithinPeriod;
 
   const daysLeft = daysUntil(subscription.endsAt);
   const expiringSoon =
-    isActive && daysLeft > 0 && daysLeft <= 7;
+    !isFree && isActive && daysLeft > 0 && daysLeft <= 7;
 
   /* ---------- Derived values ---------- */
 
@@ -343,21 +325,13 @@ export default async function SubscriptionPage() {
       ? "At limit — delete a project or upgrade"
       : "Active projects";
 
-  /*
-   * How many paid intervals does this subscription cover?
-   *
-   * For a single-month subscription this is 1. When the user
-   * has pre-paid for multiple months (bought the same plan
-   * again while still active), endsAt is extended and this
-   * becomes 2, 3, etc. The UI uses it to label the billing
-   * cell as "2 months prepaid" rather than implying a single
-   * ambiguous period.
-   */
-  const periods = paidPeriods(
-    subscription.startsAt,
-    subscription.endsAt,
-    plan.interval
-  );
+  const periods = isFree
+    ? 1
+    : paidPeriods(
+        subscription.startsAt,
+        subscription.endsAt,
+        plan.interval
+      );
 
   return (
     <div className="flex flex-col gap-6">
@@ -623,15 +597,17 @@ export default async function SubscriptionPage() {
               className="text-lg font-bold capitalize"
               style={{ color: "var(--text-primary)" }}
             >
-              {plan.interval}
+              {isFree ? "Free" : plan.interval}
             </div>
             <div
               className="mt-1 text-sm"
               style={{ color: "var(--text-muted)" }}
             >
-              {periods > 1
-                ? `${periods} ${pluralizeInterval(plan.interval)} prepaid`
-                : "Subscription interval"}
+              {isFree
+                ? "No recurring billing"
+                : periods > 1
+                  ? `${periods} ${pluralizeInterval(plan.interval)} prepaid`
+                  : "Subscription interval"}
             </div>
           </div>
 
@@ -647,33 +623,37 @@ export default async function SubscriptionPage() {
               className="mt-1 text-sm"
               style={{ color: "var(--text-muted)" }}
             >
-              Current period started
+              {isFree ? "Free tier active" : "Current period started"}
             </div>
           </div>
 
           <div className="p-6">
             <div className="eyebrow mb-2">
-              {isExpired
-                ? "Expired"
-                : isNonRenewing
-                  ? "Access ends"
-                  : "Renews / expires"}
+              {isFree
+                ? "Expires"
+                : isExpired
+                  ? "Expired"
+                  : isNonRenewing
+                    ? "Access ends"
+                    : "Renews / expires"}
             </div>
             <div
               className="text-lg font-bold"
               style={{ color: "var(--text-primary)" }}
             >
-              {formatDate(subscription.endsAt)}
+              {isFree ? "Never" : formatDate(subscription.endsAt)}
             </div>
             <div
               className="mt-1 text-sm"
               style={{ color: "var(--text-muted)" }}
             >
-              {isExpired
-                ? "Subscription ended"
-                : daysLeft > 0
-                  ? `${daysLeft} day${daysLeft === 1 ? "" : "s"} remaining`
-                  : "Ending today"}
+              {isFree
+                ? "Ongoing free tier"
+                : isExpired
+                  ? "Subscription ended"
+                  : daysLeft > 0
+                    ? `${daysLeft} day${daysLeft === 1 ? "" : "s"} remaining`
+                    : "Ending today"}
             </div>
           </div>
         </div>
@@ -830,7 +810,7 @@ export default async function SubscriptionPage() {
 
       {/* ---------- Cancel Subscription ------------ */}
 
-      {isActive && !isNonRenewing && !isPastDue && (
+      {isActive && !isFree && !isNonRenewing && !isPastDue && (
         <section
           className="stripe-panel"
           style={{ borderColor: "var(--danger-light)" }}
