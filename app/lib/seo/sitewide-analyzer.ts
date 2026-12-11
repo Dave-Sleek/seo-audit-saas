@@ -188,9 +188,19 @@ function normalizeText(value: string) {
 
 function normalizeUrl(value: string) {
   try {
-    const url = new URL(value);
+    const url = new URL(value.trim());
     url.hash = "";
-    return url.toString().replace(/\/$/, "");
+    url.hostname = url.hostname.toLowerCase().replace(/^www\./, "");
+
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.pathname !== "/" &&
+      url.pathname.endsWith("/")
+    ) {
+      url.pathname = url.pathname.replace(/\/+$/, "");
+    }
+
+    return url.toString();
   } catch {
     return value.trim().replace(/\/$/, "");
   }
@@ -248,11 +258,6 @@ function calculateSitewideScore(
     return 0;
   }
 
-  /*
-   * Sitewide deductions are deliberately smaller than
-   * page-level deductions. A single problem should not
-   * destroy an entire site's score.
-   */
   let deduction = 0;
 
   deduction += Math.min(20, duplicateTitles * 4);
@@ -263,10 +268,6 @@ function calculateSitewideScore(
   deduction += Math.min(10, canonicalConflicts * 3);
   deduction += Math.min(10, redirectChains * 2);
 
-  /*
-   * Small penalty for the existence of sitewide issues
-   * that aren't represented by the counters above.
-   */
   deduction += Math.min(5, issueCount);
 
   return Math.max(0, Math.min(100, Math.round(100 - deduction)));
@@ -283,8 +284,8 @@ export function analyzeSitewide(
   const issues: SitewideIssue[] = [];
 
   /* ---------------------------------------------------------
-   * DUPLICATE TITLES
-   * --------------------------------------------------------- */
+     DUPLICATE TITLES
+  --------------------------------------------------------- */
 
   const duplicateTitleGroups = buildGroups(pages, (page) => page.title);
 
@@ -304,8 +305,8 @@ export function analyzeSitewide(
   }
 
   /* ---------------------------------------------------------
-   * DUPLICATE META DESCRIPTIONS
-   * --------------------------------------------------------- */
+     DUPLICATE META DESCRIPTIONS
+  --------------------------------------------------------- */
 
   const duplicateMetaGroups = buildGroups(
     pages,
@@ -328,10 +329,8 @@ export function analyzeSitewide(
   }
 
   /* ---------------------------------------------------------
-   * THIN CONTENT
-   *
-   * Threshold: 300 words, matching the page-level analyzer.
-   * --------------------------------------------------------- */
+     THIN CONTENT
+  --------------------------------------------------------- */
 
   const thinContent = pages
     .filter((page) => {
@@ -369,11 +368,8 @@ export function analyzeSitewide(
   }
 
   /* ---------------------------------------------------------
-   * CANONICAL CONFLICTS
-   *
-   * Only cross-domain canonicals are flagged.
-   * Self-vs-other-page canonicalization can be intentional.
-   * --------------------------------------------------------- */
+     CANONICAL CONFLICTS
+  --------------------------------------------------------- */
 
   const canonicalConflictList: Array<{
     url: string;
@@ -422,8 +418,8 @@ export function analyzeSitewide(
   }
 
   /* ---------------------------------------------------------
-   * REDIRECT CHAINS
-   * --------------------------------------------------------- */
+     REDIRECT CHAINS
+  --------------------------------------------------------- */
 
   const allRedirectChains = pages
     .filter((page) => (page.redirectCount ?? 0) > 0)
@@ -453,11 +449,8 @@ export function analyzeSitewide(
   }
 
   /* ---------------------------------------------------------
-   * ORPHAN PAGES
-   *
-   * A page is orphaned when no other crawled internal page
-   * links to it. The root URL is excluded.
-   * --------------------------------------------------------- */
+     ORPHAN PAGES
+  --------------------------------------------------------- */
 
   const linkedTargets = new Set<string>();
 
@@ -471,11 +464,15 @@ export function analyzeSitewide(
 
   const orphanPageList = pages
     .filter((page) => {
+      if (typeof page.statusCode === "number" && page.statusCode >= 400) {
+        return false;
+      }
+
       const normalized = normalizeUrl(page.finalUrl || page.url);
 
       const pathname = (() => {
         try {
-          return new URL(page.finalUrl || page.url).pathname;
+          return new URL(normalized).pathname;
         } catch {
           return "";
         }
@@ -505,8 +502,8 @@ export function analyzeSitewide(
   }
 
   /* ---------------------------------------------------------
-   * BROKEN INTERNAL LINKS
-   * --------------------------------------------------------- */
+     BROKEN INTERNAL LINKS
+  --------------------------------------------------------- */
 
   const brokenLinks = links
     .filter((link) => link.isInternal && link.isBroken)
@@ -532,8 +529,8 @@ export function analyzeSitewide(
   }
 
   /* ---------------------------------------------------------
-   * PRIORITY ISSUES
-   * --------------------------------------------------------- */
+     PRIORITY ISSUES
+  --------------------------------------------------------- */
 
   const priorityIssues = [...issues]
     .sort((a, b) => {
@@ -549,8 +546,8 @@ export function analyzeSitewide(
     .slice(0, 15);
 
   /* ---------------------------------------------------------
-   * SCORE
-   * --------------------------------------------------------- */
+     SCORE
+  --------------------------------------------------------- */
 
   const score = calculateSitewideScore(
     pages,
@@ -565,8 +562,8 @@ export function analyzeSitewide(
   );
 
   /* ---------------------------------------------------------
-   * RESULT
-   * --------------------------------------------------------- */
+     RESULT
+  --------------------------------------------------------- */
 
   return {
     score,

@@ -22,11 +22,6 @@ export type SEOIssueCategory =
   | "social"
   | "structured-data";
 
-/**
- * Alias used by sitewide-analyzer.ts.
- * Same union as SEOIssueCategory — kept as a separate
- * export so both names are available where needed.
- */
 export type SEOCategory = SEOIssueCategory;
 
 export interface SEOIssue {
@@ -150,13 +145,6 @@ const CATEGORY_WEIGHTS: Record<SEOIssueCategory, number> = {
   "structured-data": 0.5,
 };
 
-/**
- * The roadmap has 8 categories, but the requested
- * weighting totals 105 because accessibility is treated
- * as its own cross-cutting category.
- *
- * Normalize automatically.
- */
 function normalizedCategoryWeight(category: SEOIssueCategory): number {
   const total = Object.values(CATEGORY_WEIGHTS).reduce(
     (sum, value) => sum + value,
@@ -177,13 +165,6 @@ const SEVERITY_DEDUCTION: Record<SEOIssueSeverity, number> = {
   notice: 2,
 };
 
-/**
- * Priority is deliberately different from score
- * deduction.
- *
- * A critical issue should appear near the top even
- * when the category has many notices.
- */
 const PRIORITY_WEIGHT: Record<SEOIssueSeverity, number> = {
   critical: 100,
   error: 70,
@@ -246,8 +227,6 @@ export function analyzeHttpStatus(http: HTTPAnalysis): SEOIssue[] {
     responseTimeMs,
   } = http;
 
-  /* ---------- 4XX ---------- */
-
   if (statusCode >= 400 && statusCode < 500) {
     if (statusCode === 404) {
       issues.push({
@@ -284,8 +263,6 @@ export function analyzeHttpStatus(http: HTTPAnalysis): SEOIssue[] {
     }
   }
 
-  /* ---------- 5XX ---------- */
-
   if (statusCode >= 500) {
     issues.push({
       category: "technical",
@@ -297,8 +274,6 @@ export function analyzeHttpStatus(http: HTTPAnalysis): SEOIssue[] {
         "Investigate the server or application error and make sure the page returns HTTP 200 when it is available.",
     });
   }
-
-  /* ---------- FINAL 3XX ---------- */
 
   if (statusCode >= 300 && statusCode < 400) {
     issues.push({
@@ -312,8 +287,6 @@ export function analyzeHttpStatus(http: HTTPAnalysis): SEOIssue[] {
         "Make sure the redirect resolves to a final HTTP 200 page.",
     });
   }
-
-  /* ---------- REDIRECTS ---------- */
 
   if (redirectCount === 1) {
     issues.push({
@@ -351,8 +324,6 @@ export function analyzeHttpStatus(http: HTTPAnalysis): SEOIssue[] {
     });
   }
 
-  /* ---------- RESPONSE TIME ---------- */
-
   if (responseTimeMs >= 3000) {
     issues.push({
       category: "technical",
@@ -384,8 +355,6 @@ export function analyzeHttpStatus(http: HTTPAnalysis): SEOIssue[] {
         "Consider optimizing server-side processing and caching to reduce response time.",
     });
   }
-
-  /* ---------- HTTP → HTTPS ---------- */
 
   if (redirectChain.length >= 2) {
     const firstUrl = redirectChain[0]?.url;
@@ -519,9 +488,6 @@ function calculateCategoryScores(
   return result;
 }
 
-/**
- * Calculate weighted overall score.
- */
 function calculateWeightedScore(
   categoryScores: SEOCategoryScores
 ): number {
@@ -564,66 +530,45 @@ function createEmptyAnalysis(
   return {
     title: null,
     titleLength: 0,
-
     metaDescription: null,
     metaDescriptionLength: 0,
-
     canonicalUrl: null,
-
     robotsMeta: null,
-
     h1: null,
     h1Count: 0,
     h2Count: 0,
-
     wordCount: 0,
-
     internalLinksCount: 0,
     externalLinksCount: 0,
-
     imagesCount: 0,
     imagesWithoutAlt: 0,
-
     hasHttps: pageUrl.toLowerCase().startsWith("https://"),
-
     hasSchema: false,
     hasOpenGraph: false,
     hasTwitterCard: false,
-
     isIndexable: false,
-
     hasViewport: false,
     hasLang: false,
     hasFavicon: false,
-
     canonicalIsAbsolute: false,
     canonicalMatchesPage: null,
-
     hasNoindex: false,
     hasNofollow: false,
     hasNoarchive: false,
-
     emptyHeadingCount: 0,
     imagesWithEmptyAlt: 0,
     imagesWithLongAlt: 0,
-
     hasOgTitle: false,
     hasOgDescription: false,
     hasOgImage: false,
-
     hasTwitterTitle: false,
     hasTwitterDescription: false,
     hasTwitterImage: false,
-
     validJsonLdCount: 0,
     invalidJsonLdCount: 0,
-
     score: calculateWeightedScore(categoryScores),
-
     categoryScores,
-
     priorityIssues: calculatePriorityIssues(issues),
-
     issues,
   };
 }
@@ -637,10 +582,6 @@ export function analyzePage(
   pageUrl: string,
   http?: HTTPAnalysis
 ): SEOAnalysis {
-  /* -------------------------------------------------------
-     HTTP FAILURE PAGES
-  ------------------------------------------------------- */
-
   const failedHttpStatus =
     http &&
     (http.statusCode >= 400 ||
@@ -650,10 +591,6 @@ export function analyzePage(
     const issues = analyzeHttpStatus(http);
     return createEmptyAnalysis(pageUrl, issues);
   }
-
-  /* -------------------------------------------------------
-     INVALID HTML
-  ------------------------------------------------------- */
 
   if (!html || typeof html !== "string") {
     const issues: SEOIssue[] = [
@@ -676,32 +613,16 @@ export function analyzePage(
     return createEmptyAnalysis(pageUrl, issues);
   }
 
-  /* -------------------------------------------------------
-     LOAD HTML
-  ------------------------------------------------------- */
-
   const $ = cheerio.load(html);
   const issues: SEOIssue[] = [];
 
-  /* -------------------------------------------------------
-     TITLE
-  ------------------------------------------------------- */
-
   const title = cleanText($("title").first().text());
   const titleLength = title?.length ?? 0;
-
-  /* -------------------------------------------------------
-     META DESCRIPTION
-  ------------------------------------------------------- */
 
   const metaDescription = cleanText(
     $('meta[name="description"]').first().attr("content")
   );
   const metaDescriptionLength = metaDescription?.length ?? 0;
-
-  /* -------------------------------------------------------
-     CANONICAL
-  ------------------------------------------------------- */
 
   const canonicalUrl = cleanText(
     $('link[rel="canonical"]').first().attr("href")
@@ -713,9 +634,7 @@ export function analyzePage(
   if (canonicalUrl) {
     try {
       const absoluteCanonical = new URL(canonicalUrl, pageUrl).toString();
-
       canonicalIsAbsolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(canonicalUrl);
-
       canonicalMatchesPage =
         normalizeComparableUrl(absoluteCanonical) ===
         normalizeComparableUrl(pageUrl);
@@ -725,25 +644,14 @@ export function analyzePage(
     }
   }
 
-  /* -------------------------------------------------------
-     ROBOTS
-  ------------------------------------------------------- */
-
   const robotsMeta = cleanText(
     $('meta[name="robots"]').first().attr("content")
   );
-
   const robotsLower = robotsMeta?.toLowerCase() ?? "";
-
   const hasNoindex = robotsLower.includes("noindex");
   const hasNofollow = robotsLower.includes("nofollow");
   const hasNoarchive = robotsLower.includes("noarchive");
-
   const isIndexable = !hasNoindex;
-
-  /* -------------------------------------------------------
-     HEADINGS
-  ------------------------------------------------------- */
 
   const h1Elements = $("h1");
   const h1Count = h1Elements.length;
@@ -751,15 +659,10 @@ export function analyzePage(
   const h2Count = $("h2").length;
 
   let emptyHeadingCount = 0;
-
   $("h1, h2, h3, h4, h5, h6").each((_, element) => {
     const text = $(element).text().trim();
     if (!isMeaningfulHeading(text)) emptyHeadingCount++;
   });
-
-  /* -------------------------------------------------------
-     WORD COUNT
-  ------------------------------------------------------- */
 
   const bodyText = $("body")
     .clone()
@@ -774,15 +677,7 @@ export function analyzePage(
     ? bodyText.split(/\s+/).filter(Boolean).length
     : 0;
 
-  /* -------------------------------------------------------
-     PAGE HOST
-  ------------------------------------------------------- */
-
   const pageHost = getNormalizedHost(pageUrl);
-
-  /* -------------------------------------------------------
-     LINKS
-  ------------------------------------------------------- */
 
   let internalLinksCount = 0;
   let externalLinksCount = 0;
@@ -803,7 +698,6 @@ export function analyzePage(
 
     try {
       const absoluteUrl = new URL(href, pageUrl);
-
       if (
         absoluteUrl.protocol !== "http:" &&
         absoluteUrl.protocol !== "https:"
@@ -812,7 +706,6 @@ export function analyzePage(
       }
 
       const hostname = getNormalizedHost(absoluteUrl.toString());
-
       if (pageHost && hostname === pageHost) {
         internalLinksCount++;
       } else {
@@ -823,26 +716,19 @@ export function analyzePage(
     }
   });
 
-  /* -------------------------------------------------------
-     IMAGES
-  ------------------------------------------------------- */
-
   const imagesCount = $("img").length;
-
   let imagesWithoutAlt = 0;
   let imagesWithEmptyAlt = 0;
   let imagesWithLongAlt = 0;
 
   $("img").each((_, element) => {
     const alt = $(element).attr("alt");
-
     if (alt === undefined) {
       imagesWithoutAlt++;
       return;
     }
 
     const trimmed = alt.trim();
-
     if (!trimmed) {
       imagesWithoutAlt++;
       imagesWithEmptyAlt++;
@@ -854,41 +740,18 @@ export function analyzePage(
     }
   });
 
-  /* -------------------------------------------------------
-     HTTPS
-  ------------------------------------------------------- */
-
   let hasHttps = false;
-
   try {
     hasHttps = new URL(pageUrl).protocol === "https:";
   } catch {
     hasHttps = pageUrl.toLowerCase().startsWith("https://");
   }
 
-  /* -------------------------------------------------------
-     VIEWPORT
-  ------------------------------------------------------- */
-
   const hasViewport = $('meta[name="viewport"]').length > 0;
-
-  /* -------------------------------------------------------
-     HTML LANG
-  ------------------------------------------------------- */
-
   const htmlLang = $("html").first().attr("lang")?.trim();
   const hasLang = Boolean(htmlLang);
-
-  /* -------------------------------------------------------
-     FAVICON
-  ------------------------------------------------------- */
-
   const hasFavicon =
     $('link[rel~="icon"], link[rel="shortcut icon"]').length > 0;
-
-  /* -------------------------------------------------------
-     STRUCTURED DATA
-  ------------------------------------------------------- */
 
   const jsonLdScripts = $('script[type="application/ld+json"]');
   const hasSchema = jsonLdScripts.length > 0;
@@ -898,7 +761,6 @@ export function analyzePage(
 
   jsonLdScripts.each((_, element) => {
     const raw = $(element).html()?.trim();
-
     if (raw && isValidJsonLd(raw)) {
       validJsonLdCount++;
     } else {
@@ -906,36 +768,20 @@ export function analyzePage(
     }
   });
 
-  /* -------------------------------------------------------
-     OPEN GRAPH
-  ------------------------------------------------------- */
-
   const hasOgTitle = $('meta[property="og:title"]').length > 0;
   const hasOgDescription = $('meta[property="og:description"]').length > 0;
   const hasOgImage = $('meta[property="og:image"]').length > 0;
-
   const hasOpenGraph = hasOgTitle || hasOgDescription || hasOgImage;
-
-  /* -------------------------------------------------------
-     TWITTER / X
-  ------------------------------------------------------- */
 
   const hasTwitterTitle = $('meta[name="twitter:title"]').length > 0;
   const hasTwitterDescription =
     $('meta[name="twitter:description"]').length > 0;
   const hasTwitterImage = $('meta[name="twitter:image"]').length > 0;
-
   const hasTwitterCard =
     $('meta[name="twitter:card"]').length > 0 ||
     hasTwitterTitle ||
     hasTwitterDescription ||
     hasTwitterImage;
-
-  /* =======================================================
-     SEO CHECKS
-  ======================================================= */
-
-  /* ---------- TITLE ---------- */
 
   if (!title) {
     issues.push({
@@ -968,8 +814,6 @@ export function analyzePage(
     });
   }
 
-  /* ---------- META DESCRIPTION ---------- */
-
   if (!metaDescription) {
     issues.push({
       category: "on-page",
@@ -1000,8 +844,6 @@ export function analyzePage(
         "Keep the most important information near the beginning.",
     });
   }
-
-  /* ---------- CANONICAL ---------- */
 
   if (!canonicalUrl) {
     issues.push({
@@ -1040,8 +882,6 @@ export function analyzePage(
     }
   }
 
-  /* ---------- H1 ---------- */
-
   if (h1Count === 0) {
     issues.push({
       category: "on-page",
@@ -1064,8 +904,6 @@ export function analyzePage(
     });
   }
 
-  /* ---------- EMPTY HEADINGS ---------- */
-
   if (emptyHeadingCount > 0) {
     issues.push({
       category: "content",
@@ -1077,8 +915,6 @@ export function analyzePage(
     });
   }
 
-  /* ---------- HTTPS ---------- */
-
   if (!hasHttps) {
     issues.push({
       category: "technical",
@@ -1089,8 +925,6 @@ export function analyzePage(
       recommendation: "Enable HTTPS and redirect HTTP traffic to HTTPS.",
     });
   }
-
-  /* ---------- VIEWPORT ---------- */
 
   if (!hasViewport) {
     issues.push({
@@ -1104,8 +938,6 @@ export function analyzePage(
     });
   }
 
-  /* ---------- LANGUAGE ---------- */
-
   if (!hasLang) {
     issues.push({
       category: "accessibility",
@@ -1118,8 +950,6 @@ export function analyzePage(
     });
   }
 
-  /* ---------- FAVICON ---------- */
-
   if (!hasFavicon) {
     issues.push({
       category: "technical",
@@ -1131,8 +961,6 @@ export function analyzePage(
         "Add a favicon to improve browser and brand presentation.",
     });
   }
-
-  /* ---------- IMAGES ---------- */
 
   if (imagesWithoutAlt > 0) {
     issues.push({
@@ -1158,8 +986,6 @@ export function analyzePage(
     });
   }
 
-  /* ---------- STRUCTURED DATA ---------- */
-
   if (!hasSchema) {
     issues.push({
       category: "structured-data",
@@ -1183,8 +1009,6 @@ export function analyzePage(
         "Validate the JSON-LD syntax and make sure the structured data contains valid JSON.",
     });
   }
-
-  /* ---------- OPEN GRAPH ---------- */
 
   if (!hasOpenGraph) {
     issues.push({
@@ -1225,97 +1049,33 @@ export function analyzePage(
         severity: "notice",
         title: "Open Graph image is missing",
         description: "The page does not define og:image.",
-        recommendation: "Add an og:image suitable for social sharing.",
+        recommendation: "Add an og:image URL for social sharing.",
       });
     }
   }
-
-  /* ---------- TWITTER / X ---------- */
 
   if (!hasTwitterCard) {
     issues.push({
       category: "social",
       type: "missing-twitter-card",
       severity: "notice",
-      title: "Twitter/X card metadata is missing",
-      description: "Twitter/X card metadata was not detected.",
+      title: "Twitter / X card metadata is missing",
+      description: "No Twitter / X card tags were detected.",
       recommendation:
-        "Consider adding Twitter/X Card metadata for social sharing.",
-    });
-  } else {
-    if (!hasTwitterTitle) {
-      issues.push({
-        category: "social",
-        type: "missing-twitter-title",
-        severity: "notice",
-        title: "Twitter/X title is missing",
-        description: "The page does not define twitter:title.",
-        recommendation: "Add twitter:title for better social previews.",
-      });
-    }
-
-    if (!hasTwitterDescription) {
-      issues.push({
-        category: "social",
-        type: "missing-twitter-description",
-        severity: "notice",
-        title: "Twitter/X description is missing",
-        description: "The page does not define twitter:description.",
-        recommendation: "Add twitter:description for better social previews.",
-      });
-    }
-
-    if (!hasTwitterImage) {
-      issues.push({
-        category: "social",
-        type: "missing-twitter-image",
-        severity: "notice",
-        title: "Twitter/X image is missing",
-        description: "The page does not define twitter:image.",
-        recommendation: "Add twitter:image for richer social previews.",
-      });
-    }
-  }
-
-  /* ---------- CONTENT ---------- */
-
-  if (wordCount < 300) {
-    issues.push({
-      category: "content",
-      type: "low-word-count",
-      severity: "notice",
-      title: "Low visible text content",
-      description: `Approximately ${wordCount} words were detected.`,
-      recommendation:
-        "Make sure the page provides enough useful content for its purpose. Short pages can be appropriate when the page's purpose does not require more content.",
+        "Add twitter:card and related metadata for social previews.",
     });
   }
-
-  /* ---------- INTERNAL LINKS ---------- */
-
-  if (internalLinksCount === 0) {
-    issues.push({
-      category: "links",
-      type: "no-internal-links",
-      severity: "notice",
-      title: "No internal links detected",
-      description: "No internal links were detected on this page.",
-      recommendation:
-        "Add relevant internal links where they help users and search engines discover related content.",
-    });
-  }
-
-  /* ---------- INDEXABILITY ---------- */
 
   if (hasNoindex) {
     issues.push({
       category: "crawlability",
       type: "noindex",
-      severity: "notice",
-      title: "Page is marked noindex",
-      description: "The robots meta tag contains a noindex directive.",
+      severity: "warning",
+      title: "Page is set to noindex",
+      description:
+        "The robots meta tag includes noindex, preventing search engines from indexing this page.",
       recommendation:
-        "If this page is intentionally excluded from search engines, no action is required. Otherwise, remove the noindex directive.",
+        "Remove noindex if this page should appear in search results.",
     });
   }
 
@@ -1324,110 +1084,69 @@ export function analyzePage(
       category: "crawlability",
       type: "nofollow",
       severity: "notice",
-      title: "Page contains a nofollow directive",
-      description: "The robots meta tag contains a nofollow directive.",
+      title: "Page links are set to nofollow",
+      description: "The robots meta tag includes nofollow.",
       recommendation:
-        "Confirm that preventing search engines from following links on this page is intentional.",
+        "Confirm whether following links on this page should be restricted.",
     });
   }
 
-  if (hasNoarchive) {
+  if (wordCount < 300) {
     issues.push({
-      category: "crawlability",
-      type: "noarchive",
-      severity: "notice",
-      title: "Page contains a noarchive directive",
-      description: "The robots meta tag contains a noarchive directive.",
+      category: "content",
+      type: "thin-content",
+      severity: "warning",
+      title: "Low word count",
+      description: `This page contains only ${wordCount} words of visible text.`,
       recommendation:
-        "Confirm that preventing search engines from displaying a cached copy is intentional.",
+        "Add helpful, relevant content where appropriate so the page provides clear value.",
     });
   }
-
-  /* ---------- HTTP ANALYSIS ---------- */
-
-  if (http) {
-    issues.push(...analyzeHttpStatus(http));
-  }
-
-  /* =======================================================
-     SCORE
-  ======================================================= */
 
   const categoryScores = calculateCategoryScores(issues);
-  const score = calculateWeightedScore(categoryScores);
-  const priorityIssues = calculatePriorityIssues(issues);
-
-  /* =======================================================
-     RESULT
-  ======================================================= */
 
   return {
     title,
     titleLength,
-
     metaDescription,
     metaDescriptionLength,
-
     canonicalUrl,
-
     robotsMeta,
-
     h1,
     h1Count,
     h2Count,
-
     wordCount,
-
     internalLinksCount,
     externalLinksCount,
-
     imagesCount,
     imagesWithoutAlt,
-
     hasHttps,
     hasSchema,
     hasOpenGraph,
     hasTwitterCard,
-
     isIndexable,
-
     hasViewport,
     hasLang,
     hasFavicon,
-
     canonicalIsAbsolute,
     canonicalMatchesPage,
-
     hasNoindex,
     hasNofollow,
     hasNoarchive,
-
     emptyHeadingCount,
     imagesWithEmptyAlt,
     imagesWithLongAlt,
-
     hasOgTitle,
     hasOgDescription,
     hasOgImage,
-
     hasTwitterTitle,
     hasTwitterDescription,
     hasTwitterImage,
-
     validJsonLdCount,
     invalidJsonLdCount,
-
-    score,
-
+    score: calculateWeightedScore(categoryScores),
     categoryScores,
-
-    priorityIssues,
-
+    priorityIssues: calculatePriorityIssues(issues),
     issues,
   };
 }
-
-/**
- * Backward-compatible alias.
- */
-export const analyzeSEO = analyzePage;
