@@ -538,7 +538,8 @@ export async function POST(request: NextRequest) {
        CRAWL WEBSITE
     ----------------------------------------------------- */
 
-    const crawlResult = await crawlWebsite(normalizedWebsiteUrl, maxPages);
+    // const crawlResult = await crawlWebsite(normalizedWebsiteUrl, maxPages);
+    const crawlResult = await crawlWebsite(normalizedWebsiteUrl, { maxPages });
     const crawledPages = crawlResult.pages;
 
     /* -----------------------------------------------------
