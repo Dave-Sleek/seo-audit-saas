@@ -1218,3 +1218,15 @@ export const contactMessageReplies = pgTable(
 
 export type ContactMessageReply =
   typeof contactMessageReplies.$inferSelect;
+
+  // System Settings
+  export const systemSettings = pgTable("system_settings", {
+  id: text("id").primaryKey().default("default"),
+  maintenanceMode: boolean("maintenance_mode").notNull().default(false),
+  maintenanceMessage: text("maintenance_message"),
+  defaultMaxPages: integer("default_max_pages").notNull().default(20),
+  defaultMaxDepth: integer("default_max_depth").notNull().default(10),
+  requestTimeoutMs: integer("request_timeout_ms").notNull().default(15000),
+  maxRedirects: integer("max_redirects").notNull().default(5),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});

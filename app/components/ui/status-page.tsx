@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getSystemSettings } from "@/app/lib/system-settings";
 
 type StatusConfig = {
   code: string;
@@ -78,20 +79,36 @@ const STATUS_MAP: Record<string, StatusConfig> = {
   },
 };
 
-export function StatusPage({ code }: { code: string }) {
-  const item = STATUS_MAP[code] ?? STATUS_MAP["500"];
+export async function StatusPage({ code }: { code: string }) {
+  const baseItem = STATUS_MAP[code] ?? STATUS_MAP["500"];
+
+  let description = baseItem.description;
+
+  if (code === "503") {
+    try {
+      const settings = await getSystemSettings();
+      if (settings.maintenanceMessage) {
+        description = settings.maintenanceMessage;
+      }
+    } catch {
+      // Fall back to static STATUS_MAP["503"].description if DB read fails
+    }
+  }
 
   return (
     <main className="flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
-      <p className="text-sm font-semibold text-indigo-600">{item.code}</p>
-      <h1 className="mt-2 text-2xl font-bold text-slate-900">{item.title}</h1>
-      <p className="mt-2 max-w-md text-sm text-slate-600">
-        {item.description}
-      </p>
-      {item.actionHref && item.actionLabel && (
+      <p className="text-sm font-semibold text-indigo-600">{baseItem.code}</p>
+      <h1 className="mt-2 text-2xl font-bold text-slate-900">
+        {baseItem.title}
+      </h1>
+      <p className="mt-2 max-w-md text-sm text-slate-600">{description}</p>
+      {baseItem.actionHref && baseItem.actionLabel && (
         <div className="mt-6">
-          <Link href={item.actionHref} className="btn-stripe btn-stripe-primary">
-            {item.actionLabel}
+          <Link
+            href={baseItem.actionHref}
+            className="btn-stripe btn-stripe-primary"
+          >
+            {baseItem.actionLabel}
           </Link>
         </div>
       )}

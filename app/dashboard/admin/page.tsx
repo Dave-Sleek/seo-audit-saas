@@ -44,6 +44,11 @@ export default function AdminOverviewPage() {
               title="Contact messages"
               description="Read and reply to messages from the public contact form."
             />
+          <AdminCard
+            href="/dashboard/admin/system"
+            title="System settings"
+            description="Configure system-wide settings and preferences."
+          />
         </div>
     </div>
   );
