@@ -46,8 +46,21 @@ export default function UserEditForm({ user }: { user: UserData }) {
   const [resetLink, setResetLink] = useState("");
   const [resetLoading, setResetLoading] = useState(false);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function saveUserPayload(overrides?: {
+    isSuspended?: boolean;
+    suspensionReason?: string | null;
+  }) {
+    const nextSuspended =
+      overrides?.isSuspended !== undefined
+        ? overrides.isSuspended
+        : isSuspended;
+    const nextReason =
+      overrides?.suspensionReason !== undefined
+        ? overrides.suspensionReason
+        : nextSuspended
+          ? suspensionReason.trim() || null
+          : null;
+
     setSaving(true);
     setError("");
     setSuccess("");
@@ -61,10 +74,8 @@ export default function UserEditForm({ user }: { user: UserData }) {
           email,
           role,
           emailVerifiedAt: verified ? new Date().toISOString() : null,
-          isSuspended,
-          suspensionReason: isSuspended
-            ? suspensionReason.trim() || null
-            : null,
+          isSuspended: nextSuspended,
+          suspensionReason: nextReason,
         }),
       });
 
@@ -77,9 +88,16 @@ export default function UserEditForm({ user }: { user: UserData }) {
       if (data.user) {
         setIsSuspended(Boolean(data.user.isSuspended));
         setSuspensionReason(data.user.suspensionReason ?? "");
+      } else {
+        setIsSuspended(nextSuspended);
+        setSuspensionReason(nextReason ?? "");
       }
 
-      setSuccess("Changes saved.");
+      setSuccess(
+        !nextSuspended && overrides?.isSuspended === false
+          ? "Account unsuspended."
+          : "Changes saved."
+      );
       router.refresh();
       setTimeout(() => setSuccess(""), 3000);
     } catch (err) {
@@ -87,6 +105,20 @@ export default function UserEditForm({ user }: { user: UserData }) {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    await saveUserPayload();
+  }
+
+  async function handleUnsuspend() {
+    setIsSuspended(false);
+    setSuspensionReason("");
+    await saveUserPayload({
+      isSuspended: false,
+      suspensionReason: null,
+    });
   }
 
   async function handleGenerateResetLink() {
@@ -341,6 +373,24 @@ export default function UserEditForm({ user }: { user: UserData }) {
               "Save changes"
             )}
           </button>
+
+          {isSuspended && (
+            <button
+              type="button"
+              onClick={handleUnsuspend}
+              disabled={saving}
+              className="btn-stripe btn-stripe-secondary"
+            >
+              {saving ? (
+                <>
+                  <span className="spinner-stripe" aria-hidden="true" />
+                  Unsuspending...
+                </>
+              ) : (
+                "Unsuspend account"
+              )}
+            </button>
+          )}
         </div>
       </section>
 
