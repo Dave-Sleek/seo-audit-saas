@@ -1,8 +1,11 @@
 import { redirect } from "next/navigation";
 
 import { getCurrentUser } from "@/app/lib/auth";
+import { getSystemSettings } from "@/app/lib/system-settings";
 import { getUsageSummary } from "@/app/lib/usage";
 import DashboardClient from "./dashboard-client";
+
+export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const user = await getCurrentUser();
@@ -12,6 +15,12 @@ export default async function DashboardPage() {
   }
 
   const isAdmin = user.role?.toLowerCase() === "admin";
+  const systemSettings = await getSystemSettings();
+
+  if (systemSettings.maintenanceMode && !isAdmin) {
+    redirect("/error/503");
+  }
+
   const usage = await getUsageSummary(user.id);
 
   const hasSubscription = Boolean(usage.subscription && usage.plan);

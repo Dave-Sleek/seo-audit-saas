@@ -1,10 +1,13 @@
 // app/dashboard/layout.tsx
 
 import Link from "next/link";
-
+import { redirect } from "next/navigation";
 import AccountMenu from "@/app/components/ui/account-menu";
 import LogoutButton from "@/app/components/ui/logout-button";
 import { requireVerifiedUser } from "@/app/lib/auth-guards";
+import { getSystemSettings } from "@/app/lib/system-settings";
+
+export const dynamic = "force-dynamic";
 
 /* =========================================================
    LAYOUT
@@ -12,10 +15,19 @@ import { requireVerifiedUser } from "@/app/lib/auth-guards";
 
 export default async function DashboardLayout({
   children,
-}: {
-  children: React.ReactNode;
-}) {
-  const user = await requireVerifiedUser();
+  }: {
+    children: React.ReactNode;
+  }) {
+    const [user, systemSettings] = await Promise.all([
+      requireVerifiedUser(),
+      getSystemSettings(),
+    ]);
+
+    const isAdmin = user.role?.toLowerCase() === "admin";
+
+    if (systemSettings.maintenanceMode && !isAdmin) {
+      redirect("/error/503");
+    }
 
   return (
     <div className="app-shell flex">

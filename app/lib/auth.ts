@@ -30,8 +30,8 @@ const scryptAsync = promisify(scrypt) as (
 ========================================================= */
 
 /**
- * Hash a session token or other opaque secret before storing
- * or comparing it in the database.
+- Hash a session token or other opaque secret before storing
+- or comparing it in the database.
  */
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -42,13 +42,13 @@ function hashToken(token: string): string {
 ========================================================= */
 
 /**
- * Hash a password using Node's built-in scrypt.
+- Hash a password using Node's built-in scrypt.
  *
- * Returns a `salt:hash` string. Both parts are hex-encoded.
+- Returns a `salt:hash` string. Both parts are hex-encoded.
  *
- * Uses the async `scrypt` so the event loop isn't blocked
- * while the hash is computed (~100ms per call on typical
- * hardware).
+- Uses the async `scrypt` so the event loop isn't blocked
+- while the hash is computed (~100ms per call on typical
+- hardware).
  */
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
@@ -57,11 +57,11 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 /**
- * Verify a plain-text password against a stored `salt:hash`
- * value. Constant-time comparison on the hash.
+- Verify a plain-text password against a stored `salt:hash`
+- value. Constant-time comparison on the hash.
  *
- * Returns false for any malformed stored value rather than
- * throwing — a corrupted row should not 500 the login route.
+- Returns false for any malformed stored value rather than
+- throwing — a corrupted row should not 500 the login route.
  */
 export async function verifyPassword(
   password: string,
@@ -88,7 +88,7 @@ export async function verifyPassword(
 ========================================================= */
 
 /**
- * Create a new authenticated session and set the cookie.
+- Create a new authenticated session and set the cookie.
  */
 export async function createSession(userId: string): Promise<string> {
   const token = randomBytes(32).toString("hex");
@@ -117,14 +117,15 @@ export async function createSession(userId: string): Promise<string> {
 }
 
 /**
- * Get the currently authenticated user, or null.
+- Get the currently authenticated user, or null.
  *
- * - Includes role for admin-protected pages and routes.
- * - Includes 2FA state flags but NOT the encrypted TOTP
- *   secret, so it can't accidentally leak into a client
- *   component or a log.
- * - Expires the session immediately if it's past its
- *   expiration, and cleans up the DB row + cookie.
+- - Includes role and suspension state for protected pages and routes.
+- - Includes 2FA state flags but NOT the encrypted TOTP
+-   secret, so it can't accidentally leak into a client
+-   component or a log.
+- - Expires the session immediately if it's past its
+-   expiration, and cleans up the DB row + cookie.
+- - Also invalidates the session if the account has been suspended.
  */
 export async function getCurrentUser() {
   const cookieStore = await cookies();
@@ -144,6 +145,9 @@ export async function getCurrentUser() {
         email: users.email,
         role: users.role,
         emailVerifiedAt: users.emailVerifiedAt,
+        isSuspended: users.isSuspended,
+        suspendedAt: users.suspendedAt,
+        suspensionReason: users.suspensionReason,
 
         // 2FA state — NOT the encrypted TOTP secret
         twoFactorEnabledAt: users.twoFactorEnabledAt,
@@ -183,13 +187,29 @@ export async function getCurrentUser() {
     return null;
   }
 
+  /* ---------- Suspended user — revoke session immediately ---------- */
+
+  if (currentSession.user.isSuspended) {
+    await db
+      .delete(sessions)
+      .where(eq(sessions.userId, currentSession.user.id));
+
+    try {
+      cookieStore.delete(SESSION_COOKIE);
+    } catch {
+      // Safe to ignore when called inside a Server Component render
+    }
+
+    return null;
+  }
+
   /* ---------- Opportunistic sweep of other expired sessions ---------- */
 
   /*
-   * ~1% of requests trigger a background cleanup of all
-   * expired sessions. Over a day, this clears the table
-   * without needing a cron job. Failures are swallowed so
-   * they never affect the current request.
+- ~1% of requests trigger a background cleanup of all
+- expired sessions. Over a day, this clears the table
+- without needing a cron job. Failures are swallowed so
+- they never affect the current request.
    */
   if (Math.random() < 0.01) {
     void db
@@ -204,8 +224,8 @@ export async function getCurrentUser() {
 }
 
 /**
- * Destroy the current authenticated session and clear the
- * cookie.
+- Destroy the current authenticated session and clear the
+- cookie.
  */
 export async function destroySession(): Promise<void> {
   const cookieStore = await cookies();
@@ -222,20 +242,27 @@ export async function destroySession(): Promise<void> {
   cookieStore.delete(SESSION_COOKIE);
 }
 
+/**
+- Destroy all active sessions for a specific user (e.g. upon suspension).
+ */
+export async function destroyAllUserSessions(userId: string): Promise<void> {
+  await db.delete(sessions).where(eq(sessions.userId, userId));
+}
+
 /* =========================================================
    TWO-FACTOR CHALLENGES
 ========================================================= */
 
 /*
- * In-memory store for short-lived 2FA challenges.
+- In-memory store for short-lived 2FA challenges.
  *
- * Fine for a single Node process. On serverless or
- * multi-instance deployments, move this to Redis or a
- * Postgres table with a token_hash primary key and an
- * expires_at column.
+- Fine for a single Node process. On serverless or
+- multi-instance deployments, move this to Redis or a
+- Postgres table with a token_hash primary key and an
+- expires_at column.
  *
- * A periodic sweep removes expired entries so the map
- * doesn't grow unbounded.
+- A periodic sweep removes expired entries so the map
+- doesn't grow unbounded.
  */
 
 const challenges = new Map<

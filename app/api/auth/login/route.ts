@@ -15,6 +15,7 @@ import {
   getAuditIp,
   getAuditUserAgent,
 } from "@/app/lib/audit-log";
+import { getSystemSettings } from "@/app/lib/system-settings";
 
 function hashCode(code: string) {
   return createHash("sha256").update(code).digest("hex");
@@ -25,21 +26,21 @@ function hashCode(code: string) {
 ========================================================= */
 
 /*
- * A real scrypt hash of the string "dummy-password",
- * generated with the same parameters as hashPassword().
+- A real scrypt hash of the string "dummy-password",
+- generated with the same parameters as hashPassword().
  *
- * Purpose: when the login email doesn't exist, we still run
- * a real scrypt comparison so the response time is
- * indistinguishable from a wrong-password attempt on a real
- * account. This blocks timing-based account enumeration.
+- Purpose: when the login email doesn't exist, we still run
+- a real scrypt comparison so the response time is
+- indistinguishable from a wrong-password attempt on a real
+- account. This blocks timing-based account enumeration.
  *
- * Do NOT replace this with a bcrypt hash — verifyPassword
- * expects the "salt:hash" scrypt format, and a bcrypt string
- * would fail the format check and return instantly, defeating
- * the point.
+- Do NOT replace this with a bcrypt hash — verifyPassword
+- expects the "salt:hash" scrypt format, and a bcrypt string
+- would fail the format check and return instantly, defeating
+- the point.
  *
- * To regenerate:
- *   node -e "const {randomBytes,scryptSync}=require('crypto');const s=randomBytes(16).toString('hex');console.log(s+':'+scryptSync('dummy-password',s,64).toString('hex'))"
+- To regenerate:
+-   node -e "const {randomBytes,scryptSync}=require('crypto');const s=randomBytes(16).toString('hex');console.log(s+':'+scryptSync('dummy-password',s,64).toString('hex'))"
  */
 const DUMMY_PASSWORD_HASH =
   "ca40bba7b1097ac2058403336827f324:dd257d13a4580640035011c24ffd416b546fb0829a8513bad9007c33d9fa3bee05b3a3cf3b33b0c6165b0aa5ab5540a1932c76b65e66d140eaf0dc8d40addb4b";
@@ -70,8 +71,8 @@ export async function POST(request: Request) {
   ----------------------------------------------------- */
 
   /*
-   * Capture the IP and user agent once so every audit entry
-   * in this request uses the same values.
+- Capture the IP and user agent once so every audit entry
+- in this request uses the same values.
    */
   const ip = getAuditIp(request);
   const userAgent = getAuditUserAgent(request);
@@ -81,14 +82,14 @@ export async function POST(request: Request) {
   ----------------------------------------------------- */
 
   /*
-   * Two buckets. A failure in either blocks the attempt.
+- Two buckets. A failure in either blocks the attempt.
    *
-   * - Per-IP: prevents one machine from spraying many accounts.
-   * - Per-email: prevents a botnet from targeting one account
-   *   from many IPs.
+- - Per-IP: prevents one machine from spraying many accounts.
+- - Per-email: prevents a botnet from targeting one account
+-   from many IPs.
    *
-   * The email bucket uses a hash of the email as the key so
-   * plaintext addresses never linger in the in-memory map.
+- The email bucket uses a hash of the email as the key so
+- plaintext addresses never linger in the in-memory map.
    */
   const emailKey = createHash("sha256").update(email).digest("hex");
 
@@ -128,9 +129,9 @@ export async function POST(request: Request) {
 
   if (!user) {
     /*
-     * Run a real scrypt comparison so timing matches a
-     * wrong-password attempt on a real account. Blocks
-     * timing-based account enumeration.
+- Run a real scrypt comparison so timing matches a
+- wrong-password attempt on a real account. Blocks
+- timing-based account enumeration.
      */
     await verifyPassword(password, DUMMY_PASSWORD_HASH);
 
@@ -181,14 +182,63 @@ export async function POST(request: Request) {
   }
 
   /* -----------------------------------------------------
+     MAINTENANCE MODE CHECK
+  ----------------------------------------------------- */
+
+  const systemSettings = await getSystemSettings();
+
+  if (
+    systemSettings.maintenanceMode &&
+    user.role?.toLowerCase() !== "admin"
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          systemSettings.maintenanceMessage ||
+          "The platform is currently undergoing maintenance. Please try again later.",
+      },
+      { status: 503 }
+    );
+  }
+
+  /* -----------------------------------------------------
+     ACCOUNT SUSPENSION CHECK
+  ----------------------------------------------------- */
+
+  if (user.isSuspended) {
+    recordLoginFailure(`ip:${ip}`);
+    recordLoginFailure(`email:${emailKey}`);
+
+    await logAuditEvent({
+      userId: user.id,
+      eventType: "auth.login.blocked_suspended",
+      severity: "warning",
+      ipAddress: ip,
+      userAgent,
+      metadata: {
+        reason: user.suspensionReason ?? null,
+      },
+    });
+
+    return NextResponse.json(
+      {
+        error: user.suspensionReason
+          ? `Your account has been suspended: ${user.suspensionReason}`
+          : "Your account has been suspended. Please contact support.",
+      },
+      { status: 403 }
+    );
+  }
+
+  /* -----------------------------------------------------
      2FA BRANCH
   ----------------------------------------------------- */
 
   if (user.twoFactorEnabledAt) {
     /*
-     * Prefer the explicit twoFactorMethod column. Fall back
-     * to inference for older users: presence of a TOTP
-     * secret means TOTP, otherwise email.
+- Prefer the explicit twoFactorMethod column. Fall back
+- to inference for older users: presence of a TOTP
+- secret means TOTP, otherwise email.
      */
     const method =
       user.twoFactorMethod ??
@@ -223,12 +273,12 @@ export async function POST(request: Request) {
       .where(eq(users.id, user.id));
 
     /*
-     * Fire-and-forget: don't block the response on Resend.
+- Fire-and-forget: don't block the response on Resend.
      *
-     * Note: on serverless platforms, the function may be
-     * frozen after the response is sent and the email may
-     * never go out. Move to a background job queue if you
-     * deploy to Vercel or similar.
+- Note: on serverless platforms, the function may be
+- frozen after the response is sent and the email may
+- never go out. Move to a background job queue if you
+- deploy to Vercel or similar.
      */
     void sendTwoFactorCodeEmail({
       to: user.email,
@@ -287,18 +337,18 @@ export async function POST(request: Request) {
 ========================================================= */
 
 /**
- * Extract the client IP from request headers.
+- Extract the client IP from request headers.
  *
- * x-forwarded-for can be spoofed by the client if the app
- * isn't behind a trusted proxy that strips the incoming
- * header. Ensure your proxy (Vercel, Cloudflare, nginx) is
- * configured to overwrite it before the request reaches the
- * app.
+- x-forwarded-for can be spoofed by the client if the app
+- isn't behind a trusted proxy that strips the incoming
+- header. Ensure your proxy (Vercel, Cloudflare, nginx) is
+- configured to overwrite it before the request reaches the
+- app.
  *
- * If neither header is present (direct local development),
- * falls back to "unknown" — every such request shares one
- * bucket, which is a DoS vector in production. Configure
- * the proxy so this case never occurs.
+- If neither header is present (direct local development),
+- falls back to "unknown" — every such request shares one
+- bucket, which is a DoS vector in production. Configure
+- the proxy so this case never occurs.
  */
 function getClientIp(request: Request): string {
   const xff = request.headers.get("x-forwarded-for");
@@ -318,12 +368,12 @@ function getClientIp(request: Request): string {
 ========================================================= */
 
 /*
- * In-memory rate limiter. Keyed by "ip:<addr>" or
- * "email:<sha256>", each with its own bucket.
+- In-memory rate limiter. Keyed by "ip:<addr>" or
+- "email:<sha256>", each with its own bucket.
  *
- * Works for a single Node process. On serverless or
- * multi-instance deployments, replace with Redis, Upstash,
- * or a Postgres-backed counter.
+- Works for a single Node process. On serverless or
+- multi-instance deployments, replace with Redis, Upstash,
+- or a Postgres-backed counter.
  */
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes

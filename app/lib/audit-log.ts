@@ -14,6 +14,13 @@ export type AuditEventType =
   | "auth.password.reset_completed"
   | "auth.password.changed"
   | "auth.email_verified"
+  | "auth.email_verification_requested"
+
+  // Account Lockout
+  | "auth.login.blocked_suspended"
+  | "admin.user.suspended"
+  | "admin.user.unsuspended"
+
   // 2FA
   | "auth.2fa.enabled"
   | "auth.2fa.disabled"

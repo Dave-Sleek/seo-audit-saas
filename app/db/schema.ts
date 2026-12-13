@@ -62,6 +62,11 @@ export const users = pgTable(
       withTimezone: true,
     }),
 
+    // User account suspension
+    isSuspended: boolean("is_suspended").notNull().default(false),
+    suspendedAt: timestamp("suspended_at"),
+    suspensionReason: text("suspension_reason"),
+
     createdAt: timestamp("created_at", {
       withTimezone: true,
     })

@@ -9,7 +9,15 @@ import {
   audits,
   payments,
 } from "@/app/db/schema";
-import { getCurrentUser } from "@/app/lib/auth";
+import {
+  getCurrentUser,
+  destroyAllUserSessions,
+} from "@/app/lib/auth";
+import {
+  logAuditEvent,
+  getAuditIp,
+  getAuditUserAgent,
+} from "@/app/lib/audit-log";
 
 /* =========================================================
    AUTH GUARD
@@ -25,7 +33,7 @@ async function checkAdmin() {
     );
   }
 
-  if (user.role !== "admin") {
+  if (user.role?.toLowerCase() !== "admin") {
     return NextResponse.json(
       { error: "Administrator access required." },
       { status: 403 }
@@ -58,6 +66,9 @@ export async function GET(
         email: users.email,
         role: users.role,
         emailVerifiedAt: users.emailVerifiedAt,
+        isSuspended: users.isSuspended,
+        suspendedAt: users.suspendedAt,
+        suspensionReason: users.suspensionReason,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt,
       })
@@ -127,7 +138,7 @@ export async function GET(
 
 /* =========================================================
    PATCH /api/admin/users/:id
-   Update name, email, role, or verified status.
+   Update name, email, role, verified status, or suspension.
 ========================================================= */
 
 export async function PATCH(
@@ -153,7 +164,13 @@ export async function PATCH(
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Invalid request body." },
+        { status: 400 }
+      );
+    }
 
     /* ---------- Field extraction ---------- */
 
@@ -179,6 +196,16 @@ export async function PATCH(
           : new Date(String(body.emailVerifiedAt))
         : existing.emailVerifiedAt;
 
+    const isSuspended =
+      body.isSuspended !== undefined
+        ? Boolean(body.isSuspended)
+        : Boolean(existing.isSuspended);
+
+    const rawReason =
+      body.suspensionReason !== undefined
+        ? String(body.suspensionReason).trim().slice(0, 300)
+        : (existing.suspensionReason ?? "");
+
     /* ---------- Validation ---------- */
 
     if (!name) {
@@ -202,7 +229,24 @@ export async function PATCH(
       );
     }
 
-    /* ---------- Prevent self-demotion ---------- */
+    if (
+      emailVerifiedAt !== null &&
+      Number.isNaN(emailVerifiedAt.getTime())
+    ) {
+      return NextResponse.json(
+        { error: "Invalid emailVerifiedAt date." },
+        { status: 400 }
+      );
+    }
+
+    /* ---------- Prevent self-suspension or self-demotion ---------- */
+
+    if (id === admin.id && isSuspended) {
+      return NextResponse.json(
+        { error: "You cannot suspend your own account." },
+        { status: 400 }
+      );
+    }
 
     if (id === admin.id && role !== "admin") {
       return NextResponse.json(
@@ -211,19 +255,29 @@ export async function PATCH(
       );
     }
 
-    /* ---------- Prevent removing the last admin ---------- */
+    /* ---------- Prevent suspending or demoting the last admin ---------- */
 
-    if (role !== "admin") {
+    if (role !== "admin" || isSuspended) {
       const otherAdmins = await db
         .select({ id: users.id })
         .from(users)
         .where(and(eq(users.role, "admin"), ne(users.id, id)));
 
-      if (otherAdmins.length === 0) {
+      if (role !== "admin" && otherAdmins.length === 0) {
         return NextResponse.json(
           {
             error:
               "Cannot demote the last admin. Promote another user first.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (existing.role === "admin" && isSuspended && otherAdmins.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Cannot suspend the last admin. Promote another user first.",
           },
           { status: 400 }
         );
@@ -247,6 +301,20 @@ export async function PATCH(
       }
     }
 
+    /* ---------- Suspension timestamps & reason ---------- */
+
+    const suspensionReason = isSuspended
+      ? rawReason.length > 0
+        ? rawReason
+        : null
+      : null;
+
+    const suspendedAt = isSuspended
+      ? existing.isSuspended && existing.suspendedAt
+        ? existing.suspendedAt
+        : new Date()
+      : null;
+
     /* ---------- Update ---------- */
 
     const [updated] = await db
@@ -256,6 +324,9 @@ export async function PATCH(
         email,
         role,
         emailVerifiedAt,
+        isSuspended,
+        suspendedAt,
+        suspensionReason,
         updatedAt: new Date(),
       })
       .where(eq(users.id, id))
@@ -265,9 +336,37 @@ export async function PATCH(
         email: users.email,
         role: users.role,
         emailVerifiedAt: users.emailVerifiedAt,
+        isSuspended: users.isSuspended,
+        suspendedAt: users.suspendedAt,
+        suspensionReason: users.suspensionReason,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt,
       });
+
+    /* ---------- Revoke active sessions & audit log on status change ---------- */
+
+    const wasSuspended = Boolean(existing.isSuspended);
+
+    if (isSuspended) {
+      await destroyAllUserSessions(id);
+    }
+
+    if (isSuspended !== wasSuspended) {
+      await logAuditEvent({
+        userId: admin.id,
+        eventType: isSuspended
+          ? "admin.user.suspended"
+          : "admin.user.unsuspended",
+        severity: "warning",
+        ipAddress: getAuditIp(request),
+        userAgent: getAuditUserAgent(request),
+        metadata: {
+          targetUserId: existing.id,
+          targetEmail: existing.email,
+          reason: suspensionReason,
+        },
+      });
+    }
 
     return NextResponse.json({ success: true, user: updated });
   } catch (error) {

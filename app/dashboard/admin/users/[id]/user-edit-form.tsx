@@ -9,7 +9,23 @@ type UserData = {
   email: string;
   role: string;
   emailVerifiedAt: string | null;
+  isSuspended?: boolean;
+  suspendedAt?: string | null;
+  suspensionReason?: string | null;
 };
+
+async function parseJsonSafely(response: Response) {
+  const rawText = await response.text();
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    return {
+      error:
+        rawText.trim() ||
+        `Request failed with status ${response.status}.`,
+    };
+  }
+}
 
 export default function UserEditForm({ user }: { user: UserData }) {
   const router = useRouter();
@@ -18,6 +34,10 @@ export default function UserEditForm({ user }: { user: UserData }) {
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState(user.role);
   const [verified, setVerified] = useState(Boolean(user.emailVerifiedAt));
+  const [isSuspended, setIsSuspended] = useState(Boolean(user.isSuspended));
+  const [suspensionReason, setSuspensionReason] = useState(
+    user.suspensionReason ?? ""
+  );
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -41,13 +61,22 @@ export default function UserEditForm({ user }: { user: UserData }) {
           email,
           role,
           emailVerifiedAt: verified ? new Date().toISOString() : null,
+          isSuspended,
+          suspensionReason: isSuspended
+            ? suspensionReason.trim() || null
+            : null,
         }),
       });
 
-      const data = await response.json();
+      const data = await parseJsonSafely(response);
 
       if (!response.ok) {
         throw new Error(data.error || "Unable to update user.");
+      }
+
+      if (data.user) {
+        setIsSuspended(Boolean(data.user.isSuspended));
+        setSuspensionReason(data.user.suspensionReason ?? "");
       }
 
       setSuccess("Changes saved.");
@@ -75,7 +104,7 @@ export default function UserEditForm({ user }: { user: UserData }) {
         }
       );
 
-      const data = await response.json();
+      const data = await parseJsonSafely(response);
 
       if (!response.ok) {
         throw new Error(data.error || "Unable to generate reset link.");
@@ -105,7 +134,7 @@ export default function UserEditForm({ user }: { user: UserData }) {
         method: "DELETE",
       });
 
-      const data = await response.json();
+      const data = await parseJsonSafely(response);
 
       if (!response.ok) {
         throw new Error(data.error || "Unable to delete user.");
@@ -221,6 +250,77 @@ export default function UserEditForm({ user }: { user: UserData }) {
               </span>
             </label>
           </div>
+        </div>
+
+        <div
+          className="flex flex-wrap items-center gap-3 border-t px-6 py-5"
+          style={{ borderColor: "var(--border)" }}
+        >
+          <button
+            type="submit"
+            disabled={saving}
+            className="btn-stripe btn-stripe-primary"
+          >
+            {saving ? (
+              <>
+                <span className="spinner-stripe" aria-hidden="true" />
+                Saving...
+              </>
+            ) : (
+              "Save changes"
+            )}
+          </button>
+        </div>
+      </section>
+
+      {/* Account status / suspension */}
+      <section className="stripe-panel">
+        <header
+          className="border-b px-6 py-5"
+          style={{ borderColor: "var(--border)" }}
+        >
+          <h2 className="section-title">Account status</h2>
+          <p className="section-description">
+            Suspend this account to block sign-in and revoke active
+            sessions immediately.
+          </p>
+        </header>
+
+        <div className="flex flex-col gap-4 px-6 py-6">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={isSuspended}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setIsSuspended(checked);
+                if (!checked) setSuspensionReason("");
+              }}
+              className="h-4 w-4 cursor-pointer accent-[var(--danger)]"
+            />
+            <span
+              className="text-sm font-medium"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Suspend user account
+            </span>
+          </label>
+
+          {isSuspended && (
+            <div>
+              <label className="stripe-label">
+                Suspension reason (optional)
+              </label>
+              <input
+                type="text"
+                value={suspensionReason}
+                onChange={(e) => setSuspensionReason(e.target.value)}
+                maxLength={300}
+                placeholder="e.g. Repeated abuse or terms of service violation"
+                className="stripe-input"
+              />
+            </div>
+          )}
         </div>
 
         <div
