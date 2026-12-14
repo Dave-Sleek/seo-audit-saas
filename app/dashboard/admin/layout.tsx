@@ -36,6 +36,7 @@ export default async function AdminLayout({
         <AdminNavLink href="/dashboard/admin/support">Support</AdminNavLink>
         <AdminNavLink href="/dashboard/admin/contact">Contact Messages</AdminNavLink>
         <AdminNavLink href="/dashboard/admin/system">System</AdminNavLink>
+        <AdminNavLink href="/dashboard/admin/leads">Leads</AdminNavLink>
       </div>
 
       {children}

@@ -49,6 +49,11 @@ export default function AdminOverviewPage() {
             title="System settings"
             description="Configure system-wide settings and preferences."
           />
+          <AdminCard
+            href="/dashboard/admin/leads"
+            title="Leads"
+            description="Manage and track potential customer leads."
+          />
         </div>
     </div>
   );

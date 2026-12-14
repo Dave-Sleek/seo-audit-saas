@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 type Notification = {
@@ -13,12 +13,45 @@ type Notification = {
   createdAt: string;
 };
 
+type PanelPosition = {
+  top: number;
+  left: number;
+  width: number;
+};
+
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Notification[]>([]);
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [panelPos, setPanelPos] = useState<PanelPosition | null>(null);
+
   const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  /* ---------- Calculate viewport-safe dropdown coordinates ---------- */
+
+  const updatePanelPosition = useCallback(() => {
+    const btn = buttonRef.current;
+    if (!btn) return;
+
+    const rect = btn.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    const edgePadding = 16;
+    const desiredWidth = 384; // 24rem (w-96)
+    const width = Math.min(desiredWidth, viewportWidth - edgePadding * 2);
+
+    // Align right edge with button by default, clamped within viewport
+    const preferredLeft = rect.right - width;
+    const left = Math.max(
+      edgePadding,
+      Math.min(preferredLeft, viewportWidth - width - edgePadding)
+    );
+
+    const top = Math.min(rect.bottom + 8, window.innerHeight - 120);
+
+    setPanelPos({ top, left, width });
+  }, []);
 
   /* ---------- Fetch on mount + every 60s ---------- */
 
@@ -42,16 +75,24 @@ export function NotificationBell() {
     return () => clearInterval(id);
   }, []);
 
-  /* ---------- Fetch when opening ---------- */
+  /* ---------- Fetch + position when opening ---------- */
 
   useEffect(() => {
     if (!open) return;
 
+    updatePanelPosition();
     setLoading(true);
     refresh().finally(() => setLoading(false));
-  }, [open]);
 
-  /* ---------- Close on outside click ---------- */
+    window.addEventListener("resize", updatePanelPosition);
+    window.addEventListener("scroll", updatePanelPosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePanelPosition);
+      window.removeEventListener("scroll", updatePanelPosition, true);
+    };
+  }, [open, updatePanelPosition]);
+
+  /* ---------- Close on outside click or Escape ---------- */
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -63,8 +104,18 @@ export function NotificationBell() {
       }
     }
 
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOpen(false);
+      }
+    }
+
     document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
 
   /* ---------- Actions ---------- */
@@ -90,12 +141,14 @@ export function NotificationBell() {
   }
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="relative inline-flex" ref={containerRef}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label="Notifications"
-        className="relative rounded-lg p-2 transition hover:bg-slate-100"
+        aria-expanded={open}
+        className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-slate-100"
       >
         <svg
           width="20"
@@ -113,7 +166,7 @@ export function NotificationBell() {
 
         {unread > 0 && (
           <span
-            className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-xs font-bold text-white"
+            className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[11px] font-bold leading-none text-white"
             style={{ background: "var(--danger)" }}
           >
             {unread > 9 ? "9+" : unread}
@@ -121,10 +174,13 @@ export function NotificationBell() {
         )}
       </button>
 
-      {open && (
+      {open && panelPos && (
         <div
-          className="fixed inset-x-4 top-16 z-50 max-w-full overflow-hidden rounded-xl border shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96"
+          className="fixed z-50 overflow-hidden rounded-xl border shadow-xl"
           style={{
+            top: `${panelPos.top}px`,
+            left: `${panelPos.left}px`,
+            width: `${panelPos.width}px`,
             borderColor: "var(--border)",
             background: "var(--surface)",
           }}
@@ -139,7 +195,7 @@ export function NotificationBell() {
               <button
                 type="button"
                 onClick={markAllRead}
-                className="text-xs font-medium"
+                className="text-xs font-medium hover:underline"
                 style={{ color: "var(--primary)" }}
               >
                 Mark all read
@@ -147,7 +203,7 @@ export function NotificationBell() {
             )}
           </header>
 
-          <div className="max-h-[70vh] overflow-y-auto sm:max-h-96">
+          <div className="max-h-[min(24rem,calc(100vh-7rem))] overflow-y-auto">
             {loading && items.length === 0 ? (
               <div className="p-6 text-center">
                 <p
@@ -180,10 +236,10 @@ export function NotificationBell() {
                         }
                         setOpen(false);
                       }}
-                      className="flex gap-3 border-b px-4 py-3 transition hover:bg-slate-50"
+                      className="flex items-start gap-3 border-b px-4 py-3 text-left transition hover:bg-slate-50 last:border-b-0"
                       style={{
                         borderColor: "var(--border-light)",
-                        opacity: n.readAt ? 0.7 : 1,
+                        opacity: n.readAt ? 0.72 : 1,
                       }}
                     >
                       <span
@@ -198,21 +254,21 @@ export function NotificationBell() {
 
                       <div className="min-w-0 flex-1 break-words">
                         <div
-                          className="text-sm font-medium"
+                          className="text-sm font-medium leading-snug"
                           style={{ color: "var(--text-primary)" }}
                         >
                           {n.title}
                         </div>
                         {n.body && (
                           <div
-                            className="mt-0.5 text-xs"
+                            className="mt-1 line-clamp-2 text-xs leading-relaxed"
                             style={{ color: "var(--text-muted)" }}
                           >
                             {n.body}
                           </div>
                         )}
                         <div
-                          className="mt-1 text-xs"
+                          className="mt-1 text-[11px]"
                           style={{ color: "var(--text-subtle)" }}
                         >
                           {formatRelative(n.createdAt)}

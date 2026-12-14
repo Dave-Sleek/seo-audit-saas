@@ -34,6 +34,48 @@ import {
   refundAuditReservation,
 } from "@/app/lib/usage";
 
+import { lookup } from "dns/promises";
+import { isIP } from "net";
+import { getSystemSettings } from "@/app/lib/system-settings";
+
+
+
+function isPrivateIpAddress(ip: string): boolean {
+  const ipVersion = isIP(ip);
+  if (ipVersion === 4) {
+    return isPrivateIpv4(ip);
+  }
+  if (ipVersion === 6) {
+    const lower = ip.toLowerCase().replace(/^\[|\]$/g, "");
+    return (
+      lower === "::1" ||
+      lower === "::" ||
+      lower.startsWith("fc") ||
+      lower.startsWith("fd") ||
+      lower.startsWith("fe80:") ||
+      lower.startsWith("::ffff:127.") ||
+      lower.startsWith("::ffff:10.") ||
+      lower.startsWith("::ffff:192.168.") ||
+      lower.startsWith("::ffff:169.254.")
+    );
+  }
+  return false;
+}
+
+async function isBlockedResolvedHost(hostname: string): Promise<boolean> {
+  if (isBlockedHostname(hostname) || isPrivateIpAddress(hostname)) {
+    return true;
+  }
+
+  try {
+    const records = await lookup(hostname, { all: true });
+    if (!records.length) return true;
+    return records.some((record) => isPrivateIpAddress(record.address));
+  } catch {
+    return true;
+  }
+}
+
 /* =========================================================
    CONSTANTS
 ========================================================= */
@@ -306,6 +348,21 @@ export async function POST(request: NextRequest) {
     currentUserId = user.id;
     const isAdmin = user.role?.toLowerCase() === "admin";
 
+    const systemSettings = await getSystemSettings();
+
+    if (systemSettings.maintenanceMode && !isAdmin) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "MAINTENANCE_MODE",
+          error:
+            systemSettings.maintenanceMessage ||
+            "The platform is currently undergoing maintenance. Please try again later.",
+        },
+        { status: 503 }
+      );
+    }
+
     /* -----------------------------------------------------
        AUDIT FEATURE PRE-CHECK (cheap early exit)
     ----------------------------------------------------- */
@@ -399,7 +456,8 @@ export async function POST(request: NextRequest) {
        SSRF PROTECTION
     ----------------------------------------------------- */
 
-    if (isBlockedHostname(parsedUrl.hostname)) {
+
+    if (await isBlockedResolvedHost(parsedUrl.hostname)) {
       return NextResponse.json(
         {
           success: false,
@@ -409,6 +467,17 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    // if (isBlockedHostname(parsedUrl.hostname)) {
+    //   return NextResponse.json(
+    //     {
+    //       success: false,
+    //       code: "BLOCKED_HOSTNAME",
+    //       error: "This website address is not allowed.",
+    //     },
+    //     { status: 400 }
+    //   );
+    // }
 
     /* -----------------------------------------------------
        DOMAIN

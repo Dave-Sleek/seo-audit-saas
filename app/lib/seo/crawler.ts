@@ -1,4 +1,6 @@
 import * as cheerio from "cheerio";
+import { lookup } from "dns/promises";
+import { isIP } from "net";
 
 /* =========================================================
    CONFIGURATION
@@ -9,6 +11,7 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
+const CRAWL_DEADLINE_MS = 90_000;
 
 export const DEFAULT_MAX_PAGES = 20;
 export const DEFAULT_MAX_DEPTH = 10;
@@ -141,6 +144,32 @@ function isPrivateIpv4(hostname: string): boolean {
   return false;
 }
 
+function isPrivateIpAddress(address: string): boolean {
+  const clean = address.toLowerCase().replace(/^\[|\]$/g, "");
+  const version = isIP(clean);
+
+  if (version === 4) {
+    return isPrivateIpv4(clean);
+  }
+
+  if (version === 6) {
+    return (
+      clean === "::1" ||
+      clean === "::" ||
+      clean.startsWith("fc") ||
+      clean.startsWith("fd") ||
+      clean.startsWith("fe80:") ||
+      clean.startsWith("::ffff:127.") ||
+      clean.startsWith("::ffff:10.") ||
+      clean.startsWith("::ffff:192.168.") ||
+      clean.startsWith("::ffff:169.254.") ||
+      clean.startsWith("::ffff:0.")
+    );
+  }
+
+  return false;
+}
+
 function isUnsafeHostname(hostname: string): boolean {
   const normalized = hostname.toLowerCase().replace(/\.$/, "");
 
@@ -155,7 +184,7 @@ function isUnsafeHostname(hostname: string): boolean {
     return true;
   }
 
-  return isPrivateIpv4(normalized);
+  return isPrivateIpAddress(normalized);
 }
 
 function assertSafeUrl(input: string): URL {
@@ -173,6 +202,35 @@ function assertSafeUrl(input: string): URL {
 
   if (isUnsafeHostname(url.hostname)) {
     throw new Error(`Blocked unsafe hostname: ${url.hostname}`);
+  }
+
+  return url;
+}
+
+async function assertSafeResolvedUrl(input: string): Promise<URL> {
+  const url = assertSafeUrl(input);
+  const cleanHost = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+
+  if (isPrivateIpAddress(cleanHost)) {
+    throw new Error(`Blocked private IP target: ${url.hostname}`);
+  }
+
+  try {
+    const records = await lookup(cleanHost, { all: true });
+    if (!records.length) {
+      throw new Error(`Unable to resolve hostname: ${url.hostname}`);
+    }
+
+    if (records.some((record) => isPrivateIpAddress(record.address))) {
+      throw new Error(
+        `Blocked hostname resolving to restricted address: ${url.hostname}`
+      );
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Blocked ")) {
+      throw error;
+    }
+    throw new Error(`DNS resolution failed for hostname: ${url.hostname}`);
   }
 
   return url;
@@ -301,7 +359,7 @@ function isRedirectStatus(status: number): boolean {
 
 export async function fetchPage(inputUrl: string): Promise<CrawledPage> {
   const originalUrl = normalizeUrl(inputUrl);
-  const originalUrlObject = assertSafeUrl(originalUrl);
+  const originalUrlObject = await assertSafeResolvedUrl(originalUrl);
   const originalHostname = normalizeHostname(originalUrlObject.hostname);
 
   let currentUrl = originalUrl;
@@ -315,7 +373,7 @@ export async function fetchPage(inputUrl: string): Promise<CrawledPage> {
     redirectDepth++
   ) {
     const normalizedCurrentUrl = normalizeUrl(currentUrl);
-    const currentUrlObject = assertSafeUrl(normalizedCurrentUrl);
+    const currentUrlObject = await assertSafeResolvedUrl(normalizedCurrentUrl);
     const currentHostname = normalizeHostname(currentUrlObject.hostname);
 
     if (currentHostname !== originalHostname) {
@@ -390,7 +448,7 @@ export async function fetchPage(inputUrl: string): Promise<CrawledPage> {
         );
       }
 
-      assertSafeUrl(nextUrl.toString());
+      await assertSafeResolvedUrl(nextUrl.toString());
 
       const nextHostname = normalizeHostname(nextUrl.hostname);
       if (nextHostname !== originalHostname) {
@@ -558,7 +616,7 @@ export function isAllowedByRobots(
 
 async function fetchRobotsTxt(baseUrl: string): Promise<string | null> {
   try {
-    const base = assertSafeUrl(baseUrl);
+    const base = await assertSafeResolvedUrl(baseUrl);
     const originalHostname = normalizeHostname(base.hostname);
     const robotsUrl = new URL(base.toString());
     robotsUrl.pathname = "/robots.txt";
@@ -574,7 +632,7 @@ async function fetchRobotsTxt(baseUrl: string): Promise<string | null> {
       redirectDepth++
     ) {
       const normalized = normalizeUrl(currentUrl);
-      const parsed = assertSafeUrl(normalized);
+      const parsed = await assertSafeResolvedUrl(normalized);
 
       if (normalizeHostname(parsed.hostname) !== originalHostname) {
         return null;
@@ -605,7 +663,7 @@ async function fetchRobotsTxt(baseUrl: string): Promise<string | null> {
         let nextUrl: URL;
         try {
           nextUrl = new URL(location, normalized);
-          assertSafeUrl(nextUrl.toString());
+          await assertSafeResolvedUrl(nextUrl.toString());
         } catch {
           return null;
         }
@@ -646,7 +704,7 @@ async function fetchSitemap(sitemapUrl: string): Promise<{
 }> {
   try {
     const originalUrl = normalizeUrl(sitemapUrl);
-    const original = assertSafeUrl(originalUrl);
+    const original = await assertSafeResolvedUrl(originalUrl);
     const originalHostname = normalizeHostname(original.hostname);
 
     let currentUrl = originalUrl;
@@ -658,7 +716,7 @@ async function fetchSitemap(sitemapUrl: string): Promise<{
       redirectDepth++
     ) {
       const normalized = normalizeUrl(currentUrl);
-      const parsed = assertSafeUrl(normalized);
+      const parsed = await assertSafeResolvedUrl(normalized);
 
       if (normalizeHostname(parsed.hostname) !== originalHostname) {
         return { urls: [], childSitemaps: [] };
@@ -691,7 +749,7 @@ async function fetchSitemap(sitemapUrl: string): Promise<{
         let nextUrl: URL;
         try {
           nextUrl = new URL(location, normalized);
-          assertSafeUrl(nextUrl.toString());
+          await assertSafeResolvedUrl(nextUrl.toString());
         } catch {
           return { urls: [], childSitemaps: [] };
         }
@@ -855,7 +913,7 @@ export async function crawlWebsite(
   }
 ): Promise<CrawlResult> {
   const normalizedStart = normalizeUrl(startUrl);
-  assertSafeUrl(normalizedStart);
+  await assertSafeResolvedUrl(normalizedStart);
 
   const maxPages = normalizeMaxPages(
     options?.maxPages ?? DEFAULT_MAX_PAGES
@@ -864,6 +922,7 @@ export async function crawlWebsite(
     options?.maxDepth ?? DEFAULT_MAX_DEPTH
   );
 
+  const crawlStartedAt = Date.now();
   const robotsTxt = await fetchRobotsTxt(normalizedStart);
   const { sitemapUrls, discoveredPageUrls } = await discoverSitemaps(
     normalizedStart,
@@ -896,6 +955,10 @@ export async function crawlWebsite(
   }
 
   while (queue.length > 0 && pages.length < maxPages) {
+    if (Date.now() - crawlStartedAt >= CRAWL_DEADLINE_MS) {
+      break;
+    }
+
     const item = queue.shift()!;
     const identity = getCrawlIdentity(item.url);
     queued.delete(identity);

@@ -40,6 +40,8 @@ export type AuditEventType =
   // Admin
   | "admin.login.success"
   | "admin.action"
+  | "admin.email.broadcast_sent"
+  | "admin.email.broadcast_failed"
   // Support
   | "support.ticket.created"
   | "support.ticket.replied"

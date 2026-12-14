@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, exists, or } from "drizzle-orm";
 
 import { db } from "@/app/db";
 import {
   audits,
-  auditIssues,
   auditLinks,
   auditPages,
   projects,
+  projectCollaborators,
 } from "@/app/db/schema";
 
 import { getCurrentUser } from "@/app/lib/auth";
@@ -51,7 +51,21 @@ export async function GET(
       .where(
         and(
           eq(audits.id, id),
-          eq(projects.userId, user.id)
+          or(
+            eq(projects.userId, user.id),
+            exists(
+              db
+                .select({ one: projectCollaborators.id })
+                .from(projectCollaborators)
+                .where(
+                  and(
+                    eq(projectCollaborators.projectId, projects.id),
+                    eq(projectCollaborators.userId, user.id),
+                    eq(projectCollaborators.status, "accepted")
+                  )
+                )
+            )
+          )
         )
       )
       .limit(1);
